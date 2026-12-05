@@ -80,6 +80,11 @@
   }
   .card-header .card-name { font-size: 13.5px; font-weight: bold; cursor: pointer; }
   .card-header .card-period { font-size: 11px; color: #555; font-weight: normal; margin-top: 2px; padding-left: 21px; }
+  .btn-card-reset {
+    padding: 3px 7px; font-size: 11px; color: #c62828; background: #fff;
+    border: 1px solid #e57373; border-radius: 3px; white-space: nowrap; flex-shrink: 0;
+  }
+  .btn-card-reset:hover { background: #ffebee; }
   .col-chk { width: 24px; text-align: center; padding: 2px !important; }
   .col-cat { width: 76px; }
   .col-bank { width: 76px; }
@@ -411,6 +416,21 @@
         <button onclick="closeDocModal()">취소</button>
         <button class="btn-doc" id="docAnalyzeBtn" onclick="analyzeDocumentStep()">1단계: AI·좌표 정밀 인식 실행</button>
         <button class="btn-excel" id="docCommitBtn" style="display:none;" onclick="commitMatchedItems()">2단계: 선택 리스트 입력 확정</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 팝업 3: 초기화 확인 모달 -->
+  <div class="modal-backdrop" id="confirmModal">
+    <div class="modal-box" style="width:420px;">
+      <div class="modal-header">
+        <span id="confirmModalTitle">초기화 확인</span>
+        <button class="close-modal-x" onclick="closeConfirmModal()">×</button>
+      </div>
+      <div id="confirmModalMessage" style="font-size:13px; line-height:1.5; padding:8px 0 4px;"></div>
+      <div class="modal-footer">
+        <button onclick="closeConfirmModal()">취소</button>
+        <button id="confirmModalOkBtn" style="background:#c62828; color:#fff; border-color:#b71c1c;" onclick="executeConfirmAction()">초기화 실행</button>
       </div>
     </div>
   </div>
@@ -827,6 +847,56 @@ function addRowToCard(cardId) {
   });
   saveData();
   renderAll();
+}
+
+let pendingConfirmCallback = null;
+
+function openConfirmModal(title, message, onConfirm) {
+  pendingConfirmCallback = onConfirm;
+  document.getElementById('confirmModalTitle').textContent = title;
+  document.getElementById('confirmModalMessage').textContent = message;
+  document.getElementById('confirmModal').style.display = 'flex';
+}
+
+function closeConfirmModal() {
+  pendingConfirmCallback = null;
+  document.getElementById('confirmModal').style.display = 'none';
+}
+
+function executeConfirmAction() {
+  const cb = pendingConfirmCallback;
+  closeConfirmModal();
+  if (typeof cb === 'function') cb();
+}
+
+function resetSingleCard(cardId) {
+  const card = CARDS.find(c => c.id === cardId);
+  if (!card) return;
+  openConfirmModal(
+    '카드 내역 초기화',
+    `[${card.title}]의 ${currentMonth} 지출 내역을 모두 초기화하시겠습니까?`,
+    () => {
+      monthlyData[currentMonth][cardId] = [];
+      saveData();
+      renderAll();
+      showToast(`🗑️ [${card.title}] 내역이 초기화되었습니다.`, 'ok');
+    }
+  );
+}
+
+function resetAllMonthData() {
+  openConfirmModal(
+    '전체 내역 초기화',
+    `${currentMonth}의 모든 카드 및 현금성 지출 내역을 전체 초기화하시겠습니까?`,
+    () => {
+      CARDS.forEach(c => {
+        monthlyData[currentMonth][c.id] = [];
+      });
+      saveData();
+      renderAll();
+      showToast(`🗑️ ${currentMonth} 전체 내역이 초기화되었습니다.`, 'ok');
+    }
+  );
 }
 
 function addFixedExpensePrompt() {
