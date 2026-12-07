@@ -60,6 +60,44 @@
   .btn-copy-img { background: #00897b; color: #fff; border-color: #00695c; }
   .btn-copy-img:hover { background: #00695c; }
 
+  /* 지출내역 필터 바 스타일 */
+  .filter-bar {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+    background: #fff; padding: 10px 14px; border: 1px solid #d0d7de; border-radius: 6px;
+    margin-bottom: 14px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); gap: 10px;
+  }
+  .filter-controls {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  }
+  .filter-label {
+    font-weight: bold; font-size: 12.5px; color: #1557b0; display: inline-flex; align-items: center; gap: 4px;
+  }
+  .filter-select, .filter-input {
+    padding: 5px 8px; font-size: 12.5px; border: 1px solid #bbb; border-radius: 4px; background: #fff;
+  }
+  .filter-input { width: 190px; }
+  .filter-select:focus, .filter-input:focus {
+    outline: none; border-color: #1a73e8; box-shadow: 0 0 0 2px rgba(26,115,232,0.15);
+  }
+  .btn-filter-reset {
+    padding: 5px 10px; font-size: 12px; background: #f8f9fa; color: #555; border: 1px solid #bbb; border-radius: 4px;
+  }
+  .btn-filter-reset:hover { background: #e9ecef; color: #111; }
+  .filter-summary-badge {
+    display: inline-flex; align-items: center; gap: 10px;
+    background: #eef4ff; border: 1px solid #90caf9; color: #0d47a1;
+    padding: 6px 12px; border-radius: 5px; font-size: 13px; font-weight: bold;
+    font-variant-numeric: tabular-nums;
+  }
+  .filter-summary-badge.active {
+    background: #fff3cd; border-color: #ffca2c; color: #7a4f01;
+  }
+  .filter-total-line {
+    display: flex; justify-content: space-between; align-items: center;
+    font-weight: bold; font-size: 12.5px; color: #1557b0;
+    margin-bottom: 4px; padding-bottom: 4px; border-bottom: 1px dashed #ccc;
+  }
+
   .main-wrapper { width: 100%; overflow-x: auto; padding-bottom: 20px; }
   .cards-container {
     display: flex; gap: 10px; border: 2px solid var(--border-dark); background: #fff; padding: 10px;
@@ -327,6 +365,36 @@
       <button class="btn-copy-img" onclick="copyListAsImage()">📋 내역 이미지 복사</button>
       <button class="btn-excel" onclick="exportToExcel()">📊 엑셀(.xlsx) 다운로드</button>
       <button onclick="resetAllMonthData()" style="color:#c62828;">🗑️ 전체 초기화</button>
+    </div>
+  </div>
+
+  <!-- 지출내역 필터 및 필터 합계 바 -->
+  <div class="filter-bar">
+    <div class="filter-controls">
+      <span class="filter-label">🔍 지출내역 필터</span>
+      <select id="filterCard" class="filter-select" onchange="onFilterChange()" title="카드사 필터">
+        <option value="all">전체 카드</option>
+        <option value="hyundai">A. 현대카드</option>
+        <option value="woori">B. 우리카드</option>
+        <option value="lotte">C. 롯데 카드</option>
+        <option value="ibk">D. 기업은행 카드</option>
+        <option value="cash">현금성 지출</option>
+      </select>
+      <select id="filterCategory" class="filter-select" onchange="onFilterChange()" title="분류 필터">
+        <option value="all">전체 분류</option>
+      </select>
+      <select id="filterCheckedMode" class="filter-select" onchange="onFilterChange()" title="체크 상태 필터">
+        <option value="all">전체 상태</option>
+        <option value="checked">체크 항목만</option>
+        <option value="unchecked">미체크 항목만</option>
+      </select>
+      <input type="text" id="filterKeyword" class="filter-input" placeholder="지출내역·비고·날짜 검색..." oninput="onFilterChange()">
+      <button type="button" class="btn-filter-reset" onclick="resetFilters()">필터 초기화</button>
+    </div>
+    <div id="filterSummaryBadge" class="filter-summary-badge">
+      <span id="filterSummaryCount">전체 0건</span>
+      <span>|</span>
+      <span id="filterSummaryTotal">합계: 0원</span>
     </div>
   </div>
 
@@ -712,6 +780,87 @@ let parserResultsMap = { primary: [], line: [], ai: [] };
 let activeParserKey = 'primary';
 let toastTimer = null;
 let dragRowState = { cardId: null, fromIndex: -1 };
+let filterState = { cardId: 'all', category: 'all', checkedMode: 'all', keyword: '' };
+
+function isFilterActive() {
+  return (
+    filterState.cardId !== 'all' ||
+    filterState.category !== 'all' ||
+    filterState.checkedMode !== 'all' ||
+    filterState.keyword.trim() !== ''
+  );
+}
+
+function refreshFilterCategoryOptions() {
+  const selectEl = document.getElementById('filterCategory');
+  if (!selectEl) return;
+  const prevVal = filterState.category || 'all';
+  const catSet = new Set(CATEGORIES);
+  const monthObj = monthlyData[currentMonth] || {};
+  CARDS.forEach(c => {
+    (monthObj[c.id] || []).forEach(r => {
+      if (r && r.cat && r.cat.trim()) catSet.add(r.cat.trim());
+    });
+  });
+
+  const optionsHtml = ['<option value="all">전체 분류</option>'];
+  Array.from(catSet).forEach(cat => {
+    optionsHtml.push(`<option value="${escapeHtmlAttr(cat)}">${escapeHtmlAttr(cat)}</option>`);
+  });
+  selectEl.innerHTML = optionsHtml.join('');
+  if (prevVal !== 'all' && catSet.has(prevVal)) {
+    selectEl.value = prevVal;
+  } else {
+    selectEl.value = 'all';
+    filterState.category = 'all';
+  }
+}
+
+function onFilterChange() {
+  filterState.cardId = document.getElementById('filterCard').value || 'all';
+  filterState.category = document.getElementById('filterCategory').value || 'all';
+  filterState.checkedMode = document.getElementById('filterCheckedMode').value || 'all';
+  filterState.keyword = document.getElementById('filterKeyword').value || '';
+  renderAll();
+}
+
+function resetFilters() {
+  filterState = { cardId: 'all', category: 'all', checkedMode: 'all', keyword: '' };
+  document.getElementById('filterCard').value = 'all';
+  document.getElementById('filterCategory').value = 'all';
+  document.getElementById('filterCheckedMode').value = 'all';
+  document.getElementById('filterKeyword').value = '';
+  renderAll();
+}
+
+function matchesItemFilter(cardId, item) {
+  if (!item) return false;
+  if (filterState.cardId !== 'all' && filterState.cardId !== cardId) return false;
+
+  const isRowChecked = item.checked !== false;
+  if (filterState.checkedMode === 'checked' && !isRowChecked) return false;
+  if (filterState.checkedMode === 'unchecked' && isRowChecked) return false;
+
+  if (filterState.category !== 'all') {
+    if ((item.cat || '').trim() !== filterState.category) return false;
+  }
+
+  const kw = filterState.keyword.trim().toLowerCase();
+  if (kw) {
+    const searchTarget = [
+      item.date || '',
+      item.cat || '',
+      cardId === 'cash' ? getCashRowBank(item) : '',
+      item.desc || '',
+      item.note || '',
+      String(item.amt || ''),
+      formatNum(item.amt || 0)
+    ].join(' ').toLowerCase();
+    if (!searchTarget.includes(kw)) return false;
+  }
+
+  return true;
+}
 
 function showToast(msg, type = 'ok') {
   const el = document.getElementById('toastBanner');
@@ -852,6 +1001,17 @@ function getPrevMonthKey(monthKey) {
   const [y, m] = monthKey.split('-').map(Number);
   const d = new Date(y, m - 2, 1);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function getSpendingMonthInfo(monthKey) {
+  const prevKey = getPrevMonthKey(monthKey);
+  const [sy, sm] = prevKey.split('-');
+  return {
+    key: prevKey,
+    year: sy,
+    month: parseInt(sm, 10),
+    label: `${sy}년 ${parseInt(sm, 10)}월 지출 내역`
+  };
 }
 
 function saveData() {
@@ -1087,19 +1247,42 @@ function init() {
 
 function renderAll() {
   ensureMonthExists(currentMonth);
+  refreshFilterCategoryOptions();
+
   const [y, m] = currentMonth.split('-');
   document.getElementById('titleBadge').textContent = `${y}년 ${parseInt(m, 10)}월 지출 내역`;
   const picker = document.getElementById('monthPicker');
   if (picker && picker.value !== currentMonth) picker.value = currentMonth;
 
+  const filterActive = isFilterActive();
+  let totalMatchedCount = 0;
+  let totalMatchedSum = 0;
+
   const container = document.getElementById('cardsContainer');
   container.innerHTML = '';
 
   CARDS.forEach(card => {
+    if (filterState.cardId !== 'all' && filterState.cardId !== card.id) return;
+
     const isCashCard = card.id === 'cash';
     const isEnabled = isCardEnabled(card.id);
     const rows = monthlyData[currentMonth][card.id] || [];
     const cardTotal = getCardTotal(card.id);
+
+    const indexedRows = rows.map((item, origIdx) => ({ item, origIdx }));
+    const visibleEntries = filterActive
+      ? indexedRows.filter(({ item }) => matchesItemFilter(card.id, item))
+      : indexedRows;
+
+    const cardFilteredCount = visibleEntries.length;
+    const cardFilteredSum = visibleEntries.reduce((acc, { item }) => {
+      if (!isEnabled) return acc;
+      if (filterState.checkedMode === 'unchecked') return acc + parseNum(item.amt);
+      return item.checked !== false ? acc + parseNum(item.amt) : acc;
+    }, 0);
+
+    totalMatchedCount += cardFilteredCount;
+    totalMatchedSum += cardFilteredSum;
 
     const col = document.createElement('div');
     col.className = `card-column${isCashCard ? ' card-cash' : ''}${isEnabled ? '' : ' card-disabled'}`;
@@ -1138,73 +1321,81 @@ function renderAll() {
     `;
     const tbody = table.querySelector('tbody');
 
-    const displayCount = Math.max(rows.length + 2, 25);
-    for (let i = 0; i < displayCount; i++) {
-      const hasData = i < rows.length;
-      const item = hasData ? rows[i] : { date: '', cat: '', bank: '', amt: '', desc: '', note: '', isFixed: false, checked: true };
-      const isRowChecked = item.checked !== false;
-      const currentBank = hasData ? getCashRowBank(item) : '';
-      const tr = document.createElement('tr');
-      tr.className = `${getRowClass(item.cat, item.isFixed)}${hasData && !isRowChecked ? ' row-unchecked' : ''}`;
+    const displayCount = filterActive ? visibleEntries.length : Math.max(rows.length + 2, 25);
 
-      if (hasData) {
-        tr.dataset.cardId = card.id;
-        tr.dataset.rowIndex = String(i);
-        tr.addEventListener('dragstart', (e) => onRowDragStart(e, card.id, i));
-        tr.addEventListener('dragover', (e) => onRowDragOver(e, card.id, i));
-        tr.addEventListener('dragleave', (e) => onRowDragLeave(e));
-        tr.addEventListener('drop', (e) => onRowDrop(e, card.id, i));
-        tr.addEventListener('dragend', (e) => onRowDragEnd(e));
+    if (filterActive && visibleEntries.length === 0) {
+      const emptyTr = document.createElement('tr');
+      emptyTr.innerHTML = `<td colspan="${isCashCard ? 8 : 7}" style="text-align:center; color:#888; padding:18px 6px;">필터 조건에 맞는 내역이 없습니다.</td>`;
+      tbody.appendChild(emptyTr);
+    } else {
+      for (let vIdx = 0; vIdx < displayCount; vIdx++) {
+        const hasData = vIdx < visibleEntries.length;
+        const origIdx = hasData ? visibleEntries[vIdx].origIdx : vIdx;
+        const item = hasData ? visibleEntries[vIdx].item : { date: '', cat: '', bank: '', amt: '', desc: '', note: '', isFixed: false, checked: true };
+        const isRowChecked = item.checked !== false;
+        const currentBank = hasData ? getCashRowBank(item) : '';
+        const tr = document.createElement('tr');
+        tr.className = `${getRowClass(item.cat, item.isFixed)}${hasData && !isRowChecked ? ' row-unchecked' : ''}`;
+
+        if (hasData && !filterActive) {
+          tr.dataset.cardId = card.id;
+          tr.dataset.rowIndex = String(origIdx);
+          tr.addEventListener('dragstart', (e) => onRowDragStart(e, card.id, origIdx));
+          tr.addEventListener('dragover', (e) => onRowDragOver(e, card.id, origIdx));
+          tr.addEventListener('dragleave', (e) => onRowDragLeave(e));
+          tr.addEventListener('drop', (e) => onRowDrop(e, card.id, origIdx));
+          tr.addEventListener('dragend', (e) => onRowDragEnd(e));
+        }
+
+        tr.innerHTML = `
+          <td class="col-chk">
+            ${hasData ? `<input type="checkbox" class="row-enable-chk" ${isRowChecked ? 'checked' : ''}
+              onchange="toggleRowChecked('${card.id}', ${origIdx}, this.checked)" title="이 내역 계산 및 복사 포함 여부">` : ''}
+          </td>
+          <td class="col-order">
+            ${hasData ? `
+              <div class="order-controls">
+                <span class="row-drag-handle" title="${filterActive ? '필터 해제 후 드래그 가능' : '드래그하여 순서 변경'}"
+                  ${filterActive ? 'style="opacity:0.3;cursor:default;"' : 'onmousedown="enableRowDrag(this)" onmouseup="disableRowDrag(this)"'}>⋮⋮</span>
+                <div class="row-move-btns">
+                  <button type="button" class="row-move-btn" onclick="moveRowOrder('${card.id}', ${origIdx}, -1)" ${filterActive || origIdx === 0 ? 'disabled' : ''} title="위로 이동">▲</button>
+                  <button type="button" class="row-move-btn" onclick="moveRowOrder('${card.id}', ${origIdx}, 1)" ${filterActive || origIdx === rows.length - 1 ? 'disabled' : ''} title="아래로 이동">▼</button>
+                </div>
+              </div>` : ''}
+          </td>
+          <td>
+            <input class="cell-input cell-date" value="${escapeHtmlAttr(item.date || '')}" placeholder=""
+              onchange="updateCell('${card.id}', ${origIdx}, 'date', this.value)">
+          </td>
+          <td>
+            <input class="cell-input cell-cat" list="catOptions" value="${escapeHtmlAttr(item.cat || '')}" title="${escapeHtmlAttr(item.cat || '')}"
+              onchange="updateCell('${card.id}', ${origIdx}, 'cat', this.value)">
+          </td>
+          ${isCashCard ? `
+          <td>
+            <select class="cell-select" onchange="updateCell('${card.id}', ${origIdx}, 'bank', this.value)" title="이체 계산 대상 은행 선택">
+              <option value="" ${!currentBank ? 'selected' : ''}></option>
+              ${TRANSFER_BANKS.map(b => `<option value="${b}" ${currentBank === b ? 'selected' : ''}>${b}</option>`).join('')}
+            </select>
+          </td>` : ''}
+          <td>
+            <input class="cell-input cell-amt" value="${hasData && item.amt !== '' ? formatNum(item.amt) : ''}"
+              onchange="updateCell('${card.id}', ${origIdx}, 'amt', this.value)">
+          </td>
+          <td>
+            <input class="cell-input" value="${escapeHtmlAttr(item.desc || '')}" title="${escapeHtmlAttr(item.desc || '')}"
+              onchange="updateCell('${card.id}', ${origIdx}, 'desc', this.value)">
+          </td>
+          <td>
+            <div style="display:flex;align-items:center;gap:2px;">
+              <input class="cell-input" value="${escapeHtmlAttr(item.note || '')}" title="${escapeHtmlAttr(item.note || '')}"
+                onchange="updateCell('${card.id}', ${origIdx}, 'note', this.value)">
+              ${hasData ? `<button class="del-btn" onclick="deleteRow('${card.id}', ${origIdx})" title="삭제">×</button>` : ''}
+            </div>
+          </td>
+        `;
+        tbody.appendChild(tr);
       }
-
-      tr.innerHTML = `
-        <td class="col-chk">
-          ${hasData ? `<input type="checkbox" class="row-enable-chk" ${isRowChecked ? 'checked' : ''}
-            onchange="toggleRowChecked('${card.id}', ${i}, this.checked)" title="이 내역 계산 및 복사 포함 여부">` : ''}
-        </td>
-        <td class="col-order">
-          ${hasData ? `
-            <div class="order-controls">
-              <span class="row-drag-handle" title="드래그하여 순서 변경"
-                onmousedown="enableRowDrag(this)" onmouseup="disableRowDrag(this)">⋮⋮</span>
-              <div class="row-move-btns">
-                <button type="button" class="row-move-btn" onclick="moveRowOrder('${card.id}', ${i}, -1)" ${i === 0 ? 'disabled' : ''} title="위로 이동">▲</button>
-                <button type="button" class="row-move-btn" onclick="moveRowOrder('${card.id}', ${i}, 1)" ${i === rows.length - 1 ? 'disabled' : ''} title="아래로 이동">▼</button>
-              </div>
-            </div>` : ''}
-        </td>
-        <td>
-          <input class="cell-input cell-date" value="${escapeHtmlAttr(item.date || '')}" placeholder=""
-            onchange="updateCell('${card.id}', ${i}, 'date', this.value)">
-        </td>
-        <td>
-          <input class="cell-input cell-cat" list="catOptions" value="${escapeHtmlAttr(item.cat || '')}" title="${escapeHtmlAttr(item.cat || '')}"
-            onchange="updateCell('${card.id}', ${i}, 'cat', this.value)">
-        </td>
-        ${isCashCard ? `
-        <td>
-          <select class="cell-select" onchange="updateCell('${card.id}', ${i}, 'bank', this.value)" title="이체 계산 대상 은행 선택">
-            <option value="" ${!currentBank ? 'selected' : ''}></option>
-            ${TRANSFER_BANKS.map(b => `<option value="${b}" ${currentBank === b ? 'selected' : ''}>${b}</option>`).join('')}
-          </select>
-        </td>` : ''}
-        <td>
-          <input class="cell-input cell-amt" value="${hasData && item.amt !== '' ? formatNum(item.amt) : ''}"
-            onchange="updateCell('${card.id}', ${i}, 'amt', this.value)">
-        </td>
-        <td>
-          <input class="cell-input" value="${escapeHtmlAttr(item.desc || '')}" title="${escapeHtmlAttr(item.desc || '')}"
-            onchange="updateCell('${card.id}', ${i}, 'desc', this.value)">
-        </td>
-        <td>
-          <div style="display:flex;align-items:center;gap:2px;">
-            <input class="cell-input" value="${escapeHtmlAttr(item.note || '')}" title="${escapeHtmlAttr(item.note || '')}"
-              onchange="updateCell('${card.id}', ${i}, 'note', this.value)">
-            ${hasData ? `<button class="del-btn" onclick="deleteRow('${card.id}', ${i})" title="삭제">×</button>` : ''}
-          </div>
-        </td>
-      `;
-      tbody.appendChild(tr);
     }
 
     col.appendChild(table);
@@ -1212,9 +1403,15 @@ function renderAll() {
     const totalBox = document.createElement('div');
     totalBox.className = 'card-total-box';
     totalBox.innerHTML = `
+      ${filterActive ? `
+        <div class="filter-total-line">
+          <span>🔍 필터 합계 (${cardFilteredCount}건)</span>
+          <span>${isEnabled ? formatNum(cardFilteredSum) : '0 (미적용)'}</span>
+        </div>
+      ` : ''}
       <div class="grand-total-line">
         <div style="display:flex;align-items:center;gap:6px;">
-          <span>합계</span>
+          <span>${filterActive ? '전체 합계' : '합계'}</span>
           <button type="button" class="btn-card-add" onclick="addRowToCard('${card.id}')">+ 행 추가</button>
         </div>
         <span>${isEnabled ? formatNum(cardTotal) : '0 (미적용)'}</span>
@@ -1223,6 +1420,15 @@ function renderAll() {
     col.appendChild(totalBox);
     container.appendChild(col);
   });
+
+  const badgeEl = document.getElementById('filterSummaryBadge');
+  const countEl = document.getElementById('filterSummaryCount');
+  const totalEl = document.getElementById('filterSummaryTotal');
+  if (badgeEl && countEl && totalEl) {
+    badgeEl.className = `filter-summary-badge${filterActive ? ' active' : ''}`;
+    countEl.textContent = filterActive ? `필터 결과 ${totalMatchedCount}건` : `전체 ${totalMatchedCount}건`;
+    totalEl.textContent = `${filterActive ? '필터 합계' : '총 합계'}: ${formatNum(totalMatchedSum)}원`;
+  }
 
   updateSummary();
 }
@@ -1817,12 +2023,14 @@ function copyListAsImage() {
     return;
   }
   const container = document.getElementById('cardsContainer');
-  captureElementToClipboard(container, `월소비내역_${currentMonth}.png`, true);
+  const spending = getSpendingMonthInfo(currentMonth);
+  captureElementToClipboard(container, `월소비내역_${spending.key}.png`, true);
 }
 
 function copySummaryAsImage() {
   const area = document.getElementById('summaryCaptureArea');
-  captureElementToClipboard(area, `이체정산요약_${currentMonth}.png`, false);
+  const spending = getSpendingMonthInfo(currentMonth);
+  captureElementToClipboard(area, `이체정산요약_${spending.key}.png`, false);
 }
 
 function openSummaryModal() {
@@ -1927,6 +2135,7 @@ function updateSummary() {
     const prevCoupStats = getMonthCoupangStats(prevMonthKey);
     prevEats = prevCoupStats.eats;
     prevCoup = prevCoupStats.coup;
+    const prevSpending = getSpendingMonthInfo(prevMonthKey);
 
     prevCardInput.value = formatNum(prevCardSum);
     prevEatsInput.value = formatNum(prevEats);
@@ -1934,8 +2143,8 @@ function updateSummary() {
     prevCardInput.readOnly = true;
     prevEatsInput.readOnly = true;
     prevCoupInput.readOnly = true;
-    prevCardLabel.textContent = `전월 카드 사용액 (${prevMonthKey} 자동연동)`;
-    prevCoupangHeader.textContent = `전월 (${prevMonthKey} 자동)`;
+    prevCardLabel.textContent = `전월 카드 사용액 (${prevSpending.key} 자동연동)`;
+    prevCoupangHeader.textContent = `전월 (${prevSpending.key} 자동)`;
   } else {
     const savedManual = manualPrevData[currentMonth];
     prevCardSum = savedManual ? parseNum(savedManual.cardTotal) : 4192697;
@@ -3374,7 +3583,8 @@ function addEmptyRowPrompt() {
 
 function exportToExcel() {
   const wb = XLSX.utils.book_new();
-  const wsData = [[`${currentMonth} 지출 내역`], []];
+  const spending = getSpendingMonthInfo(currentMonth);
+  const wsData = [[spending.label], []];
 
   const enabledCards = CARDS.filter(c => isCardEnabled(c.id));
   const headerRow = [];
@@ -3419,8 +3629,8 @@ function exportToExcel() {
   wsData.push([], totalRow);
 
   const ws = XLSX.utils.aoa_to_sheet(wsData);
-  XLSX.utils.book_append_sheet(wb, ws, currentMonth);
-  XLSX.writeFile(wb, `월소비정리_${currentMonth}.xlsx`);
+  XLSX.utils.book_append_sheet(wb, ws, spending.key);
+  XLSX.writeFile(wb, `월소비정리_${spending.key}.xlsx`);
 }
 
 window.onload = init;
