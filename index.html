@@ -249,6 +249,20 @@
   .summary-table td:first-child { text-align: left; font-weight: bold; }
   .diff-plus { color: #d32f2f; font-weight: bold; }
   .diff-minus { color: #1976d2; font-weight: bold; }
+  .coupang-toggle-link {
+    cursor: pointer; color: #1557b0; text-decoration: underline; text-underline-offset: 2px;
+  }
+  .coupang-toggle-link:hover { color: #0d47a1; }
+  .coupang-detail-box {
+    display: none; margin-top: 8px; padding: 8px; background: #f8fafc;
+    border: 1px solid #cbd5e1; border-radius: 4px; font-size: 11.5px;
+    max-height: 160px; overflow-y: auto;
+  }
+  .coupang-detail-box table { width: 100%; border-collapse: collapse; }
+  .coupang-detail-box th, .coupang-detail-box td {
+    border: 1px solid #d8dee6; padding: 3px 6px; text-align: left;
+  }
+  .coupang-detail-box th { background: #eef2f7; text-align: center; }
 
   .form-group { margin-bottom: 12px; }
   .form-group label { display: block; font-weight: bold; margin-bottom: 4px; font-size: 12.5px; }
@@ -461,13 +475,13 @@
             </thead>
             <tbody>
               <tr>
-                <td>쿠팡이츠</td>
+                <td><span id="coupangEatsLabel" class="coupang-toggle-link" onclick="toggleCoupangDetail('eats')" title="클릭하여 집계된 쿠팡이츠 내역 확인">쿠팡이츠</span></td>
                 <td id="currCoupangEats">0</td>
                 <td><input type="text" id="prevCoupangEats" class="cell-input cell-amt" value="269,730" onchange="onManualPrevChange()"></td>
                 <td id="diffCoupangEats">0</td>
               </tr>
               <tr>
-                <td>쿠팡</td>
+                <td><span id="coupangLabel" class="coupang-toggle-link" onclick="toggleCoupangDetail('coup')" title="클릭하여 집계된 쿠팡 내역 확인">쿠팡</span></td>
                 <td id="currCoupang">0</td>
                 <td><input type="text" id="prevCoupang" class="cell-input cell-amt" value="445,670" onchange="onManualPrevChange()"></td>
                 <td id="diffCoupang">0</td>
@@ -480,6 +494,7 @@
               </tr>
             </tbody>
           </table>
+          <div id="coupangDetailBox" class="coupang-detail-box no-capture"></div>
         </div>
       </div>
 
@@ -1197,18 +1212,103 @@ function getMonthCardSum(monthKey) {
 function getMonthCoupangStats(monthKey) {
   let eats = 0;
   let coup = 0;
-  ['hyundai', 'woori', 'lotte', 'ibk'].forEach(cardId => {
-    if (!isCardEnabled(cardId, monthKey)) return;
-    const rows = monthlyData[monthKey]?.[cardId] || [];
+  const eatsItems = [];
+  const coupItems = [];
+
+  // 4개 카드뿐만 아니라 현금성 지출을 포함한 모든 활성 카드에서 집계
+  CARDS.forEach(card => {
+    if (!isCardEnabled(card.id, monthKey)) return;
+    const rows = monthlyData[monthKey]?.[card.id] || [];
     rows.forEach(r => {
       if (!r || r.checked === false) return;
-      const d = (r.desc || '').trim();
+      const descNorm = normalizeKoreanText(r.desc || '');
+      const noteNorm = normalizeKoreanText(r.note || '');
+      // 띄어쓰기 제거 후 지출내역 + 비고 모두 검사 (쿠팡 이츠, 영문 표기 포함)
+      const compactDesc = descNorm.replace(/\s+/g, '');
+      const compactAll = `${descNorm} ${noteNorm}`.replace(/\s+/g, '');
       const amt = parseNum(r.amt);
-      if (/쿠팡이츠/i.test(d)) eats += amt;
-      else if (/쿠팡/i.test(d)) coup += amt;
+      if (amt === 0) return;
+
+      const isEats = /쿠팡이츠|coupangeats/i.test(compactDesc) || /쿠팡이츠|coupangeats/i.test(compactAll);
+      const isCoupang = !isEats && (/쿠팡|coupang/i.test(compactDesc) || /쿠팡|coupang/i.test(compactAll));
+
+      if (isEats) {
+        eats += amt;
+        eatsItems.push({ cardTitle: card.title, date: r.date || '', desc: descNorm, note: noteNorm, amt });
+      } else if (isCoupang) {
+        coup += amt;
+        coupItems.push({ cardTitle: card.title, date: r.date || '', desc: descNorm, note: noteNorm, amt });
+      }
     });
   });
-  return { eats, coup };
+
+  return {
+    eats,
+    coup,
+    eatsCount: eatsItems.length,
+    coupCount: coupItems.length,
+    eatsItems,
+    coupItems
+  };
+}
+
+let activeCoupangDetailType = null;
+
+function toggleCoupangDetail(type) {
+  const box = document.getElementById('coupangDetailBox');
+  if (!box) return;
+  if (activeCoupangDetailType === type && box.style.display === 'block') {
+    box.style.display = 'none';
+    activeCoupangDetailType = null;
+    return;
+  }
+  activeCoupangDetailType = type;
+  renderCoupangDetailBox();
+}
+
+function renderCoupangDetailBox() {
+  const box = document.getElementById('coupangDetailBox');
+  if (!box || !activeCoupangDetailType) return;
+
+  const stats = getMonthCoupangStats(currentMonth);
+  const isEats = activeCoupangDetailType === 'eats';
+  const items = isEats ? stats.eatsItems : stats.coupItems;
+  const total = isEats ? stats.eats : stats.coup;
+  const title = isEats ? '쿠팡이츠' : '쿠팡';
+
+  if (items.length === 0) {
+    box.innerHTML = `<div style="text-align:center;color:#666;padding:6px;">당월 집계된 ${title} 내역이 없습니다.</div>`;
+  } else {
+    box.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-weight:bold;color:#1557b0;">
+        <span>🔍 ${title} 집계 상세 내역 (${items.length}건 / 합계 ₩${formatNum(total)})</span>
+        <button type="button" class="btn-mini" onclick="toggleCoupangDetail('${activeCoupangDetailType}')">닫기</button>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th style="width:120px;">카드/구분</th>
+            <th style="width:48px;">날짜</th>
+            <th>지출내역</th>
+            <th style="width:76px;">비고</th>
+            <th style="width:76px;">금액</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${items.map(it => `
+            <tr>
+              <td>${escapeHtmlAttr(it.cardTitle)}</td>
+              <td style="text-align:center;">${escapeHtmlAttr(it.date)}</td>
+              <td>${escapeHtmlAttr(it.desc)}</td>
+              <td>${escapeHtmlAttr(it.note)}</td>
+              <td style="text-align:right;font-variant-numeric:tabular-nums;">${formatNum(it.amt)}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    `;
+  }
+  box.style.display = 'block';
 }
 
 function moveMonth(delta) {
@@ -1904,7 +2004,7 @@ async function captureElementToClipboard(element, filename, addTitleHeader = fal
         target.querySelectorAll('.card-column.card-disabled').forEach(col => col.remove());
         target.querySelectorAll('tr.row-unchecked').forEach(tr => tr.remove());
 
-        target.querySelectorAll('.del-btn, .btn-card-reset, .btn-card-add, .card-enable-chk, .row-enable-chk, .col-chk, .col-order, .order-controls, .row-drag-handle, .row-move-btns, .row-move-btn').forEach(el => {
+        target.querySelectorAll('.del-btn, .btn-card-reset, .btn-card-add, .card-enable-chk, .row-enable-chk, .col-chk, .col-order, .order-controls, .row-drag-handle, .row-move-btns, .row-move-btn, .no-capture').forEach(el => {
           el.remove();
         });
 
@@ -2034,6 +2134,9 @@ function copySummaryAsImage() {
 }
 
 function openSummaryModal() {
+  activeCoupangDetailType = null;
+  const detailBox = document.getElementById('coupangDetailBox');
+  if (detailBox) detailBox.style.display = 'none';
   updateSummary();
   document.getElementById('summaryModal').style.display = 'flex';
 }
@@ -2172,6 +2275,11 @@ function updateSummary() {
   const currEats = currCoupStats.eats;
   const currCoup = currCoupStats.coup;
 
+  const eatsLabelEl = document.getElementById('coupangEatsLabel');
+  const coupLabelEl = document.getElementById('coupangLabel');
+  if (eatsLabelEl) eatsLabelEl.textContent = `쿠팡이츠 (${currCoupStats.eatsCount}건)`;
+  if (coupLabelEl) coupLabelEl.textContent = `쿠팡 (${currCoupStats.coupCount}건)`;
+
   document.getElementById('currCoupangEats').textContent = '₩' + formatNum(currEats);
   document.getElementById('currCoupang').textContent = '₩' + formatNum(currCoup);
   document.getElementById('diffCoupangEats').textContent = '₩' + formatNum(currEats - prevEats);
@@ -2179,6 +2287,8 @@ function updateSummary() {
   document.getElementById('currCoupangSum').textContent = '₩' + formatNum(currEats + currCoup);
   document.getElementById('prevCoupangSum').textContent = '₩' + formatNum(prevEats + prevCoup);
   document.getElementById('diffCoupangSum').textContent = '₩' + formatNum((currEats + currCoup) - (prevEats + prevCoup));
+
+  if (activeCoupangDetailType) renderCoupangDetailBox();
 }
 
 // =========================================================================
