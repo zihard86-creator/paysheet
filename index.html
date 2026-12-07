@@ -67,12 +67,12 @@
   }
 
   .card-column {
-    width: 390px; flex-shrink: 0; border: 1px solid var(--border-dark);
+    width: 480px; flex-shrink: 0; border: 1px solid var(--border-dark);
     display: flex; flex-direction: column; background: #fff;
     transition: opacity 0.15s;
   }
   .card-column.card-cash {
-    width: 465px;
+    width: 555px;
   }
   .card-column.card-disabled {
     opacity: 0.45; background: #f5f5f5;
@@ -104,11 +104,34 @@
     border-bottom: 1px solid #999; font-size: 11.5px;
   }
   .col-chk { width: 24px; text-align: center; padding: 2px !important; }
+  .col-order { width: 42px; text-align: center; padding: 1px 2px !important; }
+  .col-date { width: 50px; text-align: center; }
   .col-cat { width: 76px; }
   .col-bank { width: 76px; }
   .col-amt { width: 78px; text-align: right; }
   .col-desc { width: 135px; }
   .col-note { width: 74px; }
+
+  .order-controls {
+    display: flex; align-items: center; justify-content: center; gap: 1px;
+  }
+  .row-drag-handle {
+    cursor: grab; color: #777; font-size: 12px; line-height: 1; padding: 1px 2px;
+    user-select: none; -webkit-user-select: none;
+  }
+  .row-drag-handle:active { cursor: grabbing; color: #1a73e8; }
+  .row-move-btns {
+    display: flex; flex-direction: column; gap: 0;
+  }
+  .row-move-btn {
+    border: none; background: transparent; color: #555; cursor: pointer;
+    font-size: 8px; line-height: 9px; padding: 0 2px; font-weight: bold;
+  }
+  .row-move-btn:hover:not(:disabled) { color: #1a73e8; background: #e3f2fd; border-radius: 2px; }
+  .row-move-btn:disabled { color: #ccc; cursor: default; }
+  tr.row-dragging { opacity: 0.35; }
+  tr.row-drag-over-top td { border-top: 2.5px solid #1a73e8 !important; }
+  tr.row-drag-over-bottom td { border-bottom: 2.5px solid #1a73e8 !important; }
 
   .cell-select {
     width: 100%; border: none; background: transparent; font-size: 11.5px;
@@ -133,6 +156,7 @@
   }
   .cell-amt { text-align: right; font-variant-numeric: tabular-nums; font-weight: 500; }
   .cell-cat { font-size: 11.5px; }
+  .cell-date { text-align: center; font-size: 11.5px; font-variant-numeric: tabular-nums; color: #333; }
 
   tr.row-living { background-color: var(--bg-green); }
   tr.row-gas { background-color: var(--bg-blue); }
@@ -485,7 +509,7 @@
 
   <!-- 팝업 4: 고정지출 등록 및 관리 모달 -->
   <div class="modal-backdrop" id="fixedExpenseModal">
-    <div class="modal-box" style="width:760px;">
+    <div class="modal-box" style="width:780px;">
       <div class="modal-header">
         <span>📌 고정지출 등록 및 내역 관리 (매월 자동 반영)</span>
         <button class="close-modal-x" onclick="closeFixedExpenseModal()">×</button>
@@ -556,9 +580,9 @@
         <table class="preview-table">
           <thead>
             <tr>
-              <th style="width:128px;">카드/구분</th>
-              <th style="width:82px;">분류</th>
-              <th style="width:84px;">은행(현금)</th>
+              <th style="width:130px;">카드/구분</th>
+              <th style="width:80px;">분류</th>
+              <th style="width:96px;">은행(현금)</th>
               <th>지출내역</th>
               <th style="width:88px;">금액</th>
               <th style="width:92px;">비고</th>
@@ -598,7 +622,7 @@ const CARDS = [
   { id: 'cash',    title: '현금성 지출',           period: '', bank: '현금/이체' }
 ];
 
-const CATEGORIES = ['생활비', '주유비', '고정지출', '통신/인터넷', '구독비', '보험', '하이패스', '세차비', '유치원', '교육비', '기타', '현금', '이체'];
+const CATEGORIES = ['생활비', '식비', '주유비', '고정지출', '통신/인터넷', '구독비', '보험', '하이패스', '세차비', '유치원', '교육비', '기타', '현금', '이체'];
 const TRANSFER_BANKS = ['기업은행', '우리은행', '국민은행', '카카오뱅크'];
 
 const SAMPLE_DATA_2026_10 = {
@@ -670,17 +694,24 @@ function getTodayMonthKey() {
   return `${y}-${m}`;
 }
 
+function generateFixedId() {
+  return 'fx_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+}
+
 let currentMonth = getTodayMonthKey();
 let monthlyData = {};
 let recurringTemplate = {};
 let cardEnabledByMonth = {};
 let manualPrevData = {};
+let learnedCategoryRules = {};
+let learnedNameRules = {};
 let droppedFileRef = null;
 let stagedItems = [];
 let stagedCardId = null;
 let parserResultsMap = { primary: [], line: [], ai: [] };
 let activeParserKey = 'primary';
 let toastTimer = null;
+let dragRowState = { cardId: null, fromIndex: -1 };
 
 function showToast(msg, type = 'ok') {
   const el = document.getElementById('toastBanner');
@@ -689,275 +720,404 @@ function showToast(msg, type = 'ok') {
   el.className = `toast-banner ${type}`;
   el.style.display = 'block';
   if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.style.display = 'none'; }, 3600);
+  toastTimer = setTimeout(() => { el.style.display = 'none'; }, 3200);
 }
 
-function init() {
-  const savedMonthly = localStorage.getItem('expense_monthly_v6');
-  const savedRecurring = localStorage.getItem('expense_recurring_v6');
-  const savedCardEnabledByMonth = localStorage.getItem('expense_card_enabled_by_month_v6');
-  const legacyCardEnabled = localStorage.getItem('expense_card_enabled_v6');
-  const savedManualPrev = localStorage.getItem('expense_manual_prev_v6');
-
-  monthlyData = savedMonthly ? JSON.parse(savedMonthly) : {};
-  cardEnabledByMonth = savedCardEnabledByMonth ? JSON.parse(savedCardEnabledByMonth) : {};
-  manualPrevData = savedManualPrev ? JSON.parse(savedManualPrev) : {};
-
-  if (!monthlyData['2026-10']) {
-    monthlyData['2026-10'] = JSON.parse(JSON.stringify(SAMPLE_DATA_2026_10));
-  }
-
-  if (!cardEnabledByMonth[currentMonth] && legacyCardEnabled) {
-    cardEnabledByMonth[currentMonth] = JSON.parse(legacyCardEnabled);
-  }
-  ensureMonthCardEnabled(currentMonth);
-
-  if (savedRecurring) {
-    recurringTemplate = JSON.parse(savedRecurring);
-    CARDS.forEach(c => {
-      if (!Array.isArray(recurringTemplate[c.id])) recurringTemplate[c.id] = [];
-    });
-  } else {
-    recurringTemplate = {};
-    CARDS.forEach(c => {
-      recurringTemplate[c.id] = (monthlyData['2026-10'][c.id] || [])
-        .filter(r => r.isFixed)
-        .map(r => ({ ...r, isFixed: true }));
-    });
-  }
-
-  saveData();
-
-  document.getElementById('monthPicker').addEventListener('change', (e) => {
-    switchMonth(e.target.value);
-  });
-
-  switchMonth(currentMonth);
-  setupDragAndDrop();
-}
-
-function ensureMonthCardEnabled(monthKey) {
-  if (!cardEnabledByMonth[monthKey]) {
-    cardEnabledByMonth[monthKey] = {};
-  }
-  CARDS.forEach(c => {
-    if (typeof cardEnabledByMonth[monthKey][c.id] !== 'boolean') {
-      cardEnabledByMonth[monthKey][c.id] = true;
-    }
-  });
-}
-
-function getPrevMonthKey(monthStr) {
-  const [y, m] = String(monthStr).split('-').map(Number);
-  if (!y || !m) return '';
-  const prevDate = new Date(y, m - 2, 1);
-  const py = prevDate.getFullYear();
-  const pm = String(prevDate.getMonth() + 1).padStart(2, '0');
-  return `${py}-${pm}`;
-}
-
-function switchMonth(newMonth) {
-  if (!newMonth) return;
-  currentMonth = newMonth;
-  const picker = document.getElementById('monthPicker');
-  if (picker && picker.value !== newMonth) {
-    picker.value = newMonth;
-  }
-  const [y, m] = newMonth.split('-');
-  document.getElementById('titleBadge').textContent = `${y}년도 ${parseInt(m, 10)}월 지출 내역`;
-  ensureMonthCardEnabled(currentMonth);
-
-  if (!monthlyData[currentMonth]) {
-    monthlyData[currentMonth] = {};
-    CARDS.forEach(c => {
-      monthlyData[currentMonth][c.id] = (recurringTemplate[c.id] || []).map(f => ({
-        ...f,
-        isFixed: true,
-        checked: true
-      }));
-    });
-  } else {
-    CARDS.forEach(c => {
-      const list = monthlyData[currentMonth][c.id] || [];
-      (recurringTemplate[c.id] || []).forEach(f => {
-        const exists = list.some(r => r.isFixed && r.desc === f.desc && parseNum(r.amt) === parseNum(f.amt));
-        if (!exists) {
-          list.push({ ...f, isFixed: true, checked: true });
-        }
-      });
-      monthlyData[currentMonth][c.id] = list;
-    });
-  }
-
-  saveData();
-  renderAll();
-}
-
-function moveMonth(delta) {
-  const [y, m] = String(currentMonth).split('-').map(Number);
-  if (!y || !m) return;
-  const targetDate = new Date(y, m - 1 + delta, 1);
-  const ny = targetDate.getFullYear();
-  const nm = String(targetDate.getMonth() + 1).padStart(2, '0');
-  switchMonth(`${ny}-${nm}`);
-}
-
-function saveData() {
-  localStorage.setItem('expense_monthly_v6', JSON.stringify(monthlyData));
-  localStorage.setItem('expense_recurring_v6', JSON.stringify(recurringTemplate));
-  localStorage.setItem('expense_card_enabled_by_month_v6', JSON.stringify(cardEnabledByMonth));
-  localStorage.setItem('expense_manual_prev_v6', JSON.stringify(manualPrevData));
-}
-
-function isCardEnabledForMonth(monthKey, cardId) {
-  const map = cardEnabledByMonth[monthKey];
-  if (!map || typeof map[cardId] !== 'boolean') return true;
-  return map[cardId] !== false;
-}
-
-function isCardEnabled(cardId) {
-  return isCardEnabledForMonth(currentMonth, cardId);
-}
-
-function toggleCardEnabled(cardId, checked) {
-  ensureMonthCardEnabled(currentMonth);
-  cardEnabledByMonth[currentMonth][cardId] = checked;
-  saveData();
-  renderAll();
-}
-
-function toggleRowChecked(cardId, index, checked) {
-  const rows = monthlyData[currentMonth][cardId];
-  if (rows && rows[index]) {
-    rows[index].checked = checked;
-    saveData();
-    renderAll();
-  }
-}
-
-function syncRecurringTemplateFromCard(cardId) {
-  const rows = monthlyData[currentMonth][cardId] || [];
-  recurringTemplate[cardId] = rows
-    .filter(r => r.isFixed)
-    .map(r => ({
-      cat: r.cat,
-      ...(cardId === 'cash' ? { bank: getCashRowBank(r) } : {}),
-      amt: parseNum(r.amt),
-      desc: r.desc,
-      note: r.note,
-      isFixed: true
-    }));
-}
-
-function getCashRowBank(r) {
-  if (r && r.bank && TRANSFER_BANKS.includes(r.bank)) return r.bank;
-  if ((r?.note || '').includes('우리')) return '우리은행';
-  if ((r?.note || '').includes('국민')) return '국민은행';
-  if ((r?.note || '').includes('카카오') || (r?.desc || '').includes('모임비')) return '카카오뱅크';
-  return '기업은행';
-}
-
-function formatNum(num) {
-  return (Number(num) || 0).toLocaleString('ko-KR');
-}
-function parseNum(str) {
-  if (typeof str === 'number') return Math.round(str);
-  if (!str) return 0;
-  const normalized = String(str).replace(/(\d)\s*,\s*(\d)/g, '$1$2');
-  const match = normalized.match(/-?\d+/);
+function parseNum(val) {
+  if (typeof val === 'number') return isNaN(val) ? 0 : Math.round(val);
+  if (!val) return 0;
+  const cleaned = String(val).replace(/(\d)\s*,\s*(\d)/g, '$1,$2').replace(/,/g, '').trim();
+  const match = cleaned.match(/-?\d+/);
   return match ? parseInt(match[0], 10) : 0;
 }
 
+function formatNum(val) {
+  const n = parseNum(val);
+  return n.toLocaleString('ko-KR');
+}
+
+function extractMoneyTokens(str) {
+  if (!str) return [];
+  const cleaned = String(str)
+    .replace(/(\d)\s*,\s*(\d)/g, '$1,$2')
+    .replace(/\b\d{1,2}\.\d{1,2}\b/g, ' ');
+  const matches = cleaned.match(/-?(?:\d{1,3}(?:,\d{3})+|\d+)/g);
+  if (!matches) return [];
+  return matches.map(m => parseNum(m));
+}
+
 function escapeHtmlAttr(str) {
-  return String(str ?? '')
+  return String(str || '')
     .replace(/&/g, '&amp;')
     .replace(/"/g, '&quot;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
 }
 
-function extractMoneyTokens(text) {
-  if (!text) return [];
-  const withoutDates = String(text)
-    .replace(/(?:20\d{2}[./-])?\b\d{1,2}\.\d{1,2}\b/g, ' ')
-    .replace(/\b\d{1,2}\/\d{1,2}\b/g, ' ');
-  const cleaned = withoutDates.replace(/(\d)\s*,\s*(\d)/g, '$1,$2');
-  const matches = cleaned.match(/-?(?:\d{1,3}(?:,\d{3})+|\d+)(?=\s*(?:원|KRW|\)|$|\s))/g) || [];
-  return matches.map(m => parseNum(m));
+function getCashRowBank(item) {
+  if (!item) return '기업은행';
+  if (item.bank && TRANSFER_BANKS.includes(item.bank)) return item.bank;
+  const text = `${item.desc || ''} ${item.note || ''}`;
+  if (/카카오|모임/.test(text)) return '카카오뱅크';
+  if (/우리|용돈/.test(text)) return '우리은행';
+  if (/국민|KB/i.test(text)) return '국민은행';
+  return '기업은행';
 }
 
 function getRowClass(cat, isFixed) {
-  if (isFixed || ['고정지출', '통신/인터넷', '구독비', '보험', '하이패스', '기타', '이체'].includes(cat)) return 'row-fixed';
-  if (['주유비', '세차비', '유치원', '교육비'].includes(cat)) return 'row-gas';
-  if (['생활비'].includes(cat)) return 'row-living';
+  if (isFixed || /고정|통신|구독|보험|하이패스|교육|유치원|이체/.test(cat || '')) return 'row-fixed';
+  if (/주유|세차/.test(cat || '')) return 'row-gas';
+  if (/생활|식비/.test(cat || '')) return 'row-living';
   return '';
 }
 
-function getCardTotalForMonth(monthKey, cardId) {
-  if (!monthlyData[monthKey]) return 0;
-  if (!isCardEnabledForMonth(monthKey, cardId)) return 0;
-  return (monthlyData[monthKey][cardId] || [])
-    .filter(r => r && r.checked !== false)
-    .reduce((sum, r) => sum + parseNum(r.amt), 0);
+function normalizeRuleKey(str) {
+  return normalizeKoreanText(str || '').toLowerCase();
 }
 
-function getCardTotal(cardId) {
-  return getCardTotalForMonth(currentMonth, cardId);
+function normalizeTxDate(raw) {
+  if (!raw) return '';
+  const s = String(raw).trim().replace(/\([월화수목금토일]\)$/, '').trim();
+  let m = s.match(/^(?:(?:20)?\d{2}[./-])?(\d{1,2})[./-](\d{1,2})$/);
+  if (m) {
+    return `${String(parseInt(m[1], 10)).padStart(2, '0')}.${String(parseInt(m[2], 10)).padStart(2, '0')}`;
+  }
+  m = s.match(/^(\d{1,2})\s*월\s*(\d{1,2})\s*일$/);
+  if (m) {
+    return `${String(parseInt(m[1], 10)).padStart(2, '0')}.${String(parseInt(m[2], 10)).padStart(2, '0')}`;
+  }
+  return s.slice(0, 10);
+}
+
+function applyMerchantRules(rawDesc, fallbackCat) {
+  const cleanedRaw = normalizeKoreanText(rawDesc || '');
+  const rawKey = normalizeRuleKey(cleanedRaw);
+
+  let desc = cleanedRaw;
+  if (rawKey && learnedNameRules[rawKey]) {
+    desc = learnedNameRules[rawKey];
+  } else if (/쿠팡이츠/i.test(cleanedRaw)) {
+    desc = '쿠팡이츠';
+  } else if (/쿠팡\s*\(\s*쿠페이\s*\)/i.test(cleanedRaw)) {
+    desc = '쿠팡';
+  } else if (/네이버파이낸셜/i.test(cleanedRaw)) {
+    desc = '네이버페이';
+  } else {
+    desc = cleanedRaw.slice(0, 32);
+  }
+
+  const descKey = normalizeRuleKey(desc);
+  let cat = '';
+  if (rawKey && learnedCategoryRules[rawKey]) {
+    cat = learnedCategoryRules[rawKey];
+  } else if (descKey && learnedCategoryRules[descKey]) {
+    cat = learnedCategoryRules[descKey];
+  } else if (desc === '쿠팡이츠') {
+    cat = '식비';
+  } else if (fallbackCat && fallbackCat !== '생활비') {
+    cat = fallbackCat;
+  } else {
+    cat = guessCategory(desc);
+  }
+
+  return { rawDesc: cleanedRaw, desc: desc.slice(0, 32), cat };
+}
+
+function learnCategoryRule(rawDesc, desc, cat) {
+  const cleanCat = (cat || '').trim();
+  if (!cleanCat) return;
+  const rKey = normalizeRuleKey(rawDesc);
+  const dKey = normalizeRuleKey(desc);
+  let changed = false;
+  if (rKey) {
+    learnedCategoryRules[rKey] = cleanCat;
+    changed = true;
+  }
+  if (dKey) {
+    learnedCategoryRules[dKey] = cleanCat;
+    changed = true;
+  }
+  if (changed) saveData();
+}
+
+function learnNameRule(rawDesc, newDesc) {
+  const cleanNew = (newDesc || '').trim();
+  const rKey = normalizeRuleKey(rawDesc);
+  if (!rKey || !cleanNew || rKey === normalizeRuleKey(cleanNew)) return;
+  learnedNameRules[rKey] = cleanNew;
+  saveData();
+}
+
+function getPrevMonthKey(monthKey) {
+  const [y, m] = monthKey.split('-').map(Number);
+  const d = new Date(y, m - 2, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function saveData() {
+  try {
+    localStorage.setItem('expenseManagerV11_monthlyData', JSON.stringify(monthlyData));
+    localStorage.setItem('expenseManagerV11_recurringTemplate', JSON.stringify(recurringTemplate));
+    localStorage.setItem('expenseManagerV11_cardEnabled', JSON.stringify(cardEnabledByMonth));
+    localStorage.setItem('expenseManagerV11_manualPrev', JSON.stringify(manualPrevData));
+    localStorage.setItem('expenseManagerV11_categoryRules', JSON.stringify(learnedCategoryRules));
+    localStorage.setItem('expenseManagerV11_nameRules', JSON.stringify(learnedNameRules));
+  } catch (e) {
+    console.error('저장 오류:', e);
+  }
+}
+
+function loadData() {
+  try {
+    const mRaw = localStorage.getItem('expenseManagerV11_monthlyData');
+    const rRaw = localStorage.getItem('expenseManagerV11_recurringTemplate');
+    const eRaw = localStorage.getItem('expenseManagerV11_cardEnabled');
+    const pRaw = localStorage.getItem('expenseManagerV11_manualPrev');
+    const cRuleRaw = localStorage.getItem('expenseManagerV11_categoryRules');
+    const nRuleRaw = localStorage.getItem('expenseManagerV11_nameRules');
+
+    monthlyData = mRaw ? JSON.parse(mRaw) : {};
+    recurringTemplate = rRaw ? JSON.parse(rRaw) : {};
+    cardEnabledByMonth = eRaw ? JSON.parse(eRaw) : {};
+    manualPrevData = pRaw ? JSON.parse(pRaw) : {};
+    learnedCategoryRules = cRuleRaw ? JSON.parse(cRuleRaw) : {};
+    learnedNameRules = nRuleRaw ? JSON.parse(nRuleRaw) : {};
+  } catch (e) {
+    monthlyData = {};
+    recurringTemplate = {};
+    cardEnabledByMonth = {};
+    manualPrevData = {};
+    learnedCategoryRules = {};
+    learnedNameRules = {};
+  }
+
+  if (Object.keys(monthlyData).length === 0) {
+    monthlyData['2026-10'] = JSON.parse(JSON.stringify(SAMPLE_DATA_2026_10));
+    CARDS.forEach(c => {
+      (monthlyData['2026-10'][c.id] || []).forEach(r => { r.checked = true; });
+    });
+  }
+
+  const hasTemplate = CARDS.some(c => Array.isArray(recurringTemplate[c.id]) && recurringTemplate[c.id].length > 0);
+  if (!hasTemplate) {
+    CARDS.forEach(c => {
+      recurringTemplate[c.id] = (SAMPLE_DATA_2026_10[c.id] || [])
+        .filter(r => r.isFixed)
+        .map(r => ({ ...r, fixedId: generateFixedId(), isFixed: true }));
+    });
+  }
+
+  ensureFixedIds();
+}
+
+function ensureFixedIds() {
+  let changed = false;
+  CARDS.forEach(c => {
+    if (!Array.isArray(recurringTemplate[c.id])) recurringTemplate[c.id] = [];
+    recurringTemplate[c.id].forEach(item => {
+      if (!item.fixedId) {
+        item.fixedId = generateFixedId();
+        changed = true;
+      }
+      item.isFixed = true;
+    });
+  });
+
+  Object.keys(monthlyData).forEach(mKey => {
+    CARDS.forEach(c => {
+      const rows = monthlyData[mKey]?.[c.id];
+      if (!Array.isArray(rows)) return;
+      rows.forEach(row => {
+        if (row && row.isFixed && !row.fixedId) {
+          const matchTpl = (recurringTemplate[c.id] || []).find(t =>
+            (t.desc || '') === (row.desc || '') &&
+            parseNum(t.amt) === parseNum(row.amt) &&
+            (t.note || '') === (row.note || '')
+          );
+          if (matchTpl) {
+            row.fixedId = matchTpl.fixedId;
+            changed = true;
+          }
+        }
+      });
+    });
+  });
+  if (changed) saveData();
+}
+
+function syncMissingFixedToMonth(monthKey) {
+  if (!monthlyData[monthKey]) {
+    monthlyData[monthKey] = {};
+    CARDS.forEach(c => { monthlyData[monthKey][c.id] = []; });
+  }
+  let addedCount = 0;
+  CARDS.forEach(c => {
+    if (!Array.isArray(monthlyData[monthKey][c.id])) monthlyData[monthKey][c.id] = [];
+    const monthRows = monthlyData[monthKey][c.id];
+    const tplList = recurringTemplate[c.id] || [];
+    tplList.forEach(tpl => {
+      if (!tpl.fixedId) tpl.fixedId = generateFixedId();
+      const exists = monthRows.some(r => {
+        if (!r) return false;
+        if (r.fixedId && tpl.fixedId && r.fixedId === tpl.fixedId) return true;
+        return r.isFixed &&
+          (r.desc || '') === (tpl.desc || '') &&
+          parseNum(r.amt) === parseNum(tpl.amt) &&
+          (r.note || '') === (tpl.note || '') &&
+          (c.id !== 'cash' || getCashRowBank(r) === getCashRowBank(tpl));
+      });
+      if (!exists) {
+        monthRows.push({
+          fixedId: tpl.fixedId,
+          cat: tpl.cat || (c.id === 'cash' ? '이체' : '고정지출'),
+          ...(c.id === 'cash' ? { bank: getCashRowBank(tpl) } : {}),
+          amt: parseNum(tpl.amt),
+          desc: tpl.desc || '',
+          note: tpl.note || '',
+          isFixed: true,
+          checked: true
+        });
+        addedCount++;
+      }
+    });
+  });
+  return addedCount;
+}
+
+function ensureMonthExists(monthKey) {
+  if (!monthlyData[monthKey]) {
+    monthlyData[monthKey] = {};
+    CARDS.forEach(c => { monthlyData[monthKey][c.id] = []; });
+    syncMissingFixedToMonth(monthKey);
+    saveData();
+  } else {
+    CARDS.forEach(c => {
+      if (!Array.isArray(monthlyData[monthKey][c.id])) monthlyData[monthKey][c.id] = [];
+    });
+  }
+  if (!cardEnabledByMonth[monthKey]) {
+    cardEnabledByMonth[monthKey] = {};
+    CARDS.forEach(c => { cardEnabledByMonth[monthKey][c.id] = true; });
+  }
+}
+
+function isCardEnabled(cardId, monthKey = currentMonth) {
+  const map = cardEnabledByMonth[monthKey];
+  if (!map || typeof map[cardId] === 'undefined') return true;
+  return map[cardId] !== false;
+}
+
+function toggleCardEnabled(cardId, checked) {
+  if (!cardEnabledByMonth[currentMonth]) cardEnabledByMonth[currentMonth] = {};
+  cardEnabledByMonth[currentMonth][cardId] = checked;
+  saveData();
+  renderAll();
+}
+
+function toggleRowChecked(cardId, index, checked) {
+  const rows = monthlyData[currentMonth]?.[cardId];
+  if (!rows || !rows[index]) return;
+  rows[index].checked = checked;
+  saveData();
+  renderAll();
+}
+
+function getCardTotal(cardId, monthKey = currentMonth) {
+  if (!isCardEnabled(cardId, monthKey)) return 0;
+  const rows = monthlyData[monthKey]?.[cardId] || [];
+  return rows
+    .filter(r => r && r.checked !== false)
+    .reduce((acc, r) => acc + parseNum(r.amt), 0);
 }
 
 function getMonthCardSum(monthKey) {
-  return ['hyundai', 'woori', 'lotte', 'ibk'].reduce((sum, id) => sum + getCardTotalForMonth(monthKey, id), 0);
+  return ['hyundai', 'woori', 'lotte', 'ibk'].reduce((sum, id) => sum + getCardTotal(id, monthKey), 0);
 }
 
 function getMonthCoupangStats(monthKey) {
-  const m = monthlyData[monthKey];
-  if (!m) return { eats: 0, coup: 0 };
-  const activeRows = ['hyundai', 'woori', 'lotte', 'ibk']
-    .filter(id => isCardEnabledForMonth(monthKey, id))
-    .flatMap(id => (m[id] || []).filter(r => r && r.checked !== false));
-  const eats = activeRows
-    .filter(r => (r.desc || '').includes('쿠팡이츠'))
-    .reduce((a, r) => a + parseNum(r.amt), 0);
-  const coup = activeRows
-    .filter(r => (r.desc || '').includes('쿠팡') && !(r.desc || '').includes('쿠팡이츠') && !(r.desc || '').includes('구독'))
-    .reduce((a, r) => a + parseNum(r.amt), 0);
+  let eats = 0;
+  let coup = 0;
+  ['hyundai', 'woori', 'lotte', 'ibk'].forEach(cardId => {
+    if (!isCardEnabled(cardId, monthKey)) return;
+    const rows = monthlyData[monthKey]?.[cardId] || [];
+    rows.forEach(r => {
+      if (!r || r.checked === false) return;
+      const d = (r.desc || '').trim();
+      const amt = parseNum(r.amt);
+      if (/쿠팡이츠/i.test(d)) eats += amt;
+      else if (/쿠팡/i.test(d)) coup += amt;
+    });
+  });
   return { eats, coup };
 }
 
-function renderAll() {
-  const catOptionsEl = document.getElementById('catOptions');
-  if (catOptionsEl && catOptionsEl.children.length === 0) {
-    catOptionsEl.innerHTML = CATEGORIES.map(c => `<option value="${c}"></option>`).join('');
+function moveMonth(delta) {
+  const [y, m] = currentMonth.split('-').map(Number);
+  const d = new Date(y, m - 1 + delta, 1);
+  currentMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  ensureMonthExists(currentMonth);
+  renderAll();
+}
+
+function init() {
+  const catList = document.getElementById('catOptions');
+  if (catList) {
+    catList.innerHTML = CATEGORIES.map(c => `<option value="${c}">`).join('');
   }
+
+  loadData();
+  currentMonth = getTodayMonthKey();
+  ensureMonthExists(currentMonth);
+
+  const picker = document.getElementById('monthPicker');
+  if (picker) {
+    picker.value = currentMonth;
+    picker.addEventListener('change', (e) => {
+      if (e.target.value) {
+        currentMonth = e.target.value;
+        ensureMonthExists(currentMonth);
+        renderAll();
+      }
+    });
+  }
+
+  setupDragAndDrop();
+  renderAll();
+}
+
+function renderAll() {
+  ensureMonthExists(currentMonth);
+  const [y, m] = currentMonth.split('-');
+  document.getElementById('titleBadge').textContent = `${y}년 ${parseInt(m, 10)}월 지출 내역`;
+  const picker = document.getElementById('monthPicker');
+  if (picker && picker.value !== currentMonth) picker.value = currentMonth;
 
   const container = document.getElementById('cardsContainer');
   container.innerHTML = '';
 
-  const monthObj = monthlyData[currentMonth];
-
   CARDS.forEach(card => {
-    const rows = monthObj[card.id] || [];
-    const isEnabled = isCardEnabled(card.id);
-    const cardTotal = getCardTotal(card.id);
     const isCashCard = card.id === 'cash';
+    const isEnabled = isCardEnabled(card.id);
+    const rows = monthlyData[currentMonth][card.id] || [];
+    const cardTotal = getCardTotal(card.id);
 
     const col = document.createElement('div');
     col.className = `card-column${isCashCard ? ' card-cash' : ''}${isEnabled ? '' : ' card-disabled'}`;
-    col.dataset.cardId = card.id;
 
-    col.innerHTML = `
-      <div class="card-header">
-        <div class="card-header-left">
-          <div class="card-title-row">
-            <input type="checkbox" id="chk-card-${card.id}" class="card-enable-chk" ${isEnabled ? 'checked' : ''}
-              onchange="toggleCardEnabled('${card.id}', this.checked)" title="계산 및 이미지 복사 포함 여부">
-            <label for="chk-card-${card.id}" class="card-name">${card.title}</label>
-          </div>
-          <div class="card-period">${card.period || '&nbsp;'}</div>
+    const header = document.createElement('div');
+    header.className = 'card-header';
+    header.innerHTML = `
+      <div class="card-header-left">
+        <div class="card-title-row">
+          <input type="checkbox" class="card-enable-chk" id="chk_card_${card.id}" ${isEnabled ? 'checked' : ''}
+            onchange="toggleCardEnabled('${card.id}', this.checked)" title="이 카드사 계산 및 이미지 복사 포함 여부">
+          <label class="card-name" for="chk_card_${card.id}">${card.title}</label>
         </div>
-        <button class="btn-card-reset" onclick="resetSingleCard('${card.id}')" title="이 카드 내역만 초기화">초기화</button>
+        ${card.period ? `<div class="card-period">${card.period}</div>` : ''}
       </div>
+      <button type="button" class="btn-card-reset" onclick="resetSingleCard('${card.id}')" title="이 카드 내역 초기화">초기화</button>
     `;
+    col.appendChild(header);
 
     const table = document.createElement('table');
     table.className = 'sheet-table';
@@ -965,6 +1125,8 @@ function renderAll() {
       <thead>
         <tr>
           <th class="col-chk" title="항목 포함 여부">✓</th>
+          <th class="col-order" title="드래그 또는 버튼으로 순서 변경">순서</th>
+          <th class="col-date">날짜</th>
           <th class="col-cat">분류</th>
           ${isCashCard ? '<th class="col-bank">은행</th>' : ''}
           <th class="col-amt">금액</th>
@@ -979,16 +1141,41 @@ function renderAll() {
     const displayCount = Math.max(rows.length + 2, 25);
     for (let i = 0; i < displayCount; i++) {
       const hasData = i < rows.length;
-      const item = hasData ? rows[i] : { cat: '', bank: '', amt: '', desc: '', note: '', isFixed: false, checked: true };
+      const item = hasData ? rows[i] : { date: '', cat: '', bank: '', amt: '', desc: '', note: '', isFixed: false, checked: true };
       const isRowChecked = item.checked !== false;
       const currentBank = hasData ? getCashRowBank(item) : '';
       const tr = document.createElement('tr');
       tr.className = `${getRowClass(item.cat, item.isFixed)}${hasData && !isRowChecked ? ' row-unchecked' : ''}`;
 
+      if (hasData) {
+        tr.dataset.cardId = card.id;
+        tr.dataset.rowIndex = String(i);
+        tr.addEventListener('dragstart', (e) => onRowDragStart(e, card.id, i));
+        tr.addEventListener('dragover', (e) => onRowDragOver(e, card.id, i));
+        tr.addEventListener('dragleave', (e) => onRowDragLeave(e));
+        tr.addEventListener('drop', (e) => onRowDrop(e, card.id, i));
+        tr.addEventListener('dragend', (e) => onRowDragEnd(e));
+      }
+
       tr.innerHTML = `
         <td class="col-chk">
           ${hasData ? `<input type="checkbox" class="row-enable-chk" ${isRowChecked ? 'checked' : ''}
             onchange="toggleRowChecked('${card.id}', ${i}, this.checked)" title="이 내역 계산 및 복사 포함 여부">` : ''}
+        </td>
+        <td class="col-order">
+          ${hasData ? `
+            <div class="order-controls">
+              <span class="row-drag-handle" title="드래그하여 순서 변경"
+                onmousedown="enableRowDrag(this)" onmouseup="disableRowDrag(this)">⋮⋮</span>
+              <div class="row-move-btns">
+                <button type="button" class="row-move-btn" onclick="moveRowOrder('${card.id}', ${i}, -1)" ${i === 0 ? 'disabled' : ''} title="위로 이동">▲</button>
+                <button type="button" class="row-move-btn" onclick="moveRowOrder('${card.id}', ${i}, 1)" ${i === rows.length - 1 ? 'disabled' : ''} title="아래로 이동">▼</button>
+              </div>
+            </div>` : ''}
+        </td>
+        <td>
+          <input class="cell-input cell-date" value="${escapeHtmlAttr(item.date || '')}" placeholder=""
+            onchange="updateCell('${card.id}', ${i}, 'date', this.value)">
         </td>
         <td>
           <input class="cell-input cell-cat" list="catOptions" value="${escapeHtmlAttr(item.cat || '')}" title="${escapeHtmlAttr(item.cat || '')}"
@@ -1059,6 +1246,7 @@ function updateCell(cardId, index, field, value) {
   const rows = monthlyData[currentMonth][cardId];
   while (rows.length <= index) {
     rows.push({
+      date: '',
       cat: cardId === 'cash' ? '현금' : '생활비',
       ...(cardId === 'cash' ? { bank: '기업은행' } : {}),
       amt: 0,
@@ -1068,26 +1256,119 @@ function updateCell(cardId, index, field, value) {
       checked: true
     });
   }
+  const row = rows[index];
+  const prevDesc = row.desc || '';
   if (field === 'amt') {
-    rows[index].amt = parseNum(value);
+    row.amt = parseNum(value);
+  } else if (field === 'date') {
+    row.date = normalizeTxDate(value);
   } else {
-    rows[index][field] = value.trim();
+    row[field] = value.trim();
   }
-  monthlyData[currentMonth][cardId] = rows.filter(r => r.cat || r.bank || r.amt || r.desc || r.note);
-  syncRecurringTemplateFromCard(cardId);
+
+  if (field === 'cat' && (row.rawDesc || row.desc)) {
+    learnCategoryRule(row.rawDesc || row.desc, row.desc, row.cat);
+  } else if (field === 'desc') {
+    const baseRaw = row.rawDesc || prevDesc;
+    if (baseRaw && row.desc && baseRaw !== row.desc) {
+      row.rawDesc = baseRaw;
+      learnNameRule(baseRaw, row.desc);
+    }
+  }
+
+  monthlyData[currentMonth][cardId] = rows.filter(r => r.date || r.cat || r.bank || r.amt || r.desc || r.note);
   saveData();
   renderAll();
 }
 
 function deleteRow(cardId, index) {
   monthlyData[currentMonth][cardId].splice(index, 1);
-  syncRecurringTemplateFromCard(cardId);
   saveData();
   renderAll();
 }
 
+function moveRowOrder(cardId, index, delta) {
+  const rows = monthlyData[currentMonth][cardId];
+  if (!rows) return;
+  const targetIndex = index + delta;
+  if (targetIndex < 0 || targetIndex >= rows.length) return;
+  const [moved] = rows.splice(index, 1);
+  rows.splice(targetIndex, 0, moved);
+  saveData();
+  renderAll();
+}
+
+function enableRowDrag(handleEl) {
+  const tr = handleEl.closest('tr');
+  if (tr) tr.setAttribute('draggable', 'true');
+}
+
+function disableRowDrag(handleEl) {
+  const tr = handleEl.closest('tr');
+  if (tr) tr.removeAttribute('draggable');
+}
+
+function onRowDragStart(e, cardId, fromIndex) {
+  dragRowState = { cardId, fromIndex };
+  e.currentTarget.classList.add('row-dragging');
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', `${cardId}:${fromIndex}`);
+  }
+}
+
+function onRowDragOver(e, cardId, overIndex) {
+  if (dragRowState.cardId !== cardId || dragRowState.fromIndex === -1) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+  const tr = e.currentTarget;
+  tr.classList.remove('row-drag-over-top', 'row-drag-over-bottom');
+  if (overIndex === dragRowState.fromIndex) return;
+  const rect = tr.getBoundingClientRect();
+  const isTopHalf = (e.clientY - rect.top) < (rect.height / 2);
+  tr.classList.add(isTopHalf ? 'row-drag-over-top' : 'row-drag-over-bottom');
+}
+
+function onRowDragLeave(e) {
+  e.currentTarget.classList.remove('row-drag-over-top', 'row-drag-over-bottom');
+}
+
+function onRowDrop(e, cardId, dropIndex) {
+  e.preventDefault();
+  const tr = e.currentTarget;
+  const isTopHalf = tr.classList.contains('row-drag-over-top');
+  tr.classList.remove('row-drag-over-top', 'row-drag-over-bottom');
+
+  if (dragRowState.cardId !== cardId || dragRowState.fromIndex === -1) return;
+  const fromIndex = dragRowState.fromIndex;
+  if (fromIndex === dropIndex) return;
+
+  const rows = monthlyData[currentMonth][cardId];
+  if (!rows || fromIndex < 0 || fromIndex >= rows.length) return;
+
+  let insertIndex = isTopHalf ? dropIndex : dropIndex + 1;
+  if (fromIndex < insertIndex) insertIndex--;
+  if (insertIndex === fromIndex) return;
+
+  const [moved] = rows.splice(fromIndex, 1);
+  rows.splice(insertIndex, 0, moved);
+  dragRowState = { cardId: null, fromIndex: -1 };
+  saveData();
+  renderAll();
+}
+
+function onRowDragEnd(e) {
+  e.currentTarget.classList.remove('row-dragging');
+  e.currentTarget.removeAttribute('draggable');
+  document.querySelectorAll('.row-drag-over-top, .row-drag-over-bottom').forEach(el => {
+    el.classList.remove('row-drag-over-top', 'row-drag-over-bottom');
+  });
+  dragRowState = { cardId: null, fromIndex: -1 };
+}
+
 function addRowToCard(cardId) {
   monthlyData[currentMonth][cardId].push({
+    date: '',
     cat: cardId === 'cash' ? '현금' : '생활비',
     ...(cardId === 'cash' ? { bank: '기업은행' } : {}),
     amt: 0,
@@ -1125,7 +1406,7 @@ function resetSingleCard(cardId) {
   if (!card) return;
   openConfirmModal(
     '카드 내역 초기화',
-    `[${card.title}]의 ${currentMonth} 지출 내역을 모두 초기화하시겠습니까?`,
+    `[${card.title}]의 ${currentMonth} 지출 내역을 모두 초기화하시겠습니까? (등록된 고정지출 템플릿은 유지됩니다)`,
     () => {
       monthlyData[currentMonth][cardId] = [];
       saveData();
@@ -1138,7 +1419,7 @@ function resetSingleCard(cardId) {
 function resetAllMonthData() {
   openConfirmModal(
     '전체 내역 초기화',
-    `${currentMonth}의 모든 카드 및 현금성 지출 내역을 전체 초기화하시겠습니까?`,
+    `${currentMonth}의 모든 카드 및 현금성 지출 내역을 전체 초기화하시겠습니까? (등록된 고정지출 템플릿은 유지됩니다)`,
     () => {
       CARDS.forEach(c => {
         monthlyData[currentMonth][c.id] = [];
@@ -1154,6 +1435,7 @@ function resetAllMonthData() {
 // 고정지출 등록 / 조회 / 수정 / 삭제 모달 관리
 // =========================================================================
 function openFixedExpenseModal() {
+  ensureFixedIds();
   document.getElementById('fixedDescInput').value = '';
   document.getElementById('fixedAmtInput').value = '';
   document.getElementById('fixedNoteInput').value = '';
@@ -1193,7 +1475,9 @@ function registerFixedExpenseFromModal() {
     return;
   }
 
+  const fixedId = generateFixedId();
   const newFixed = {
+    fixedId,
     cat,
     ...(cardId === 'cash' ? { bank } : {}),
     amt,
@@ -1284,27 +1568,26 @@ function renderFixedExpenseList() {
 
 function findMatchingFixedRowIndex(cardId, oldItem) {
   const monthRows = monthlyData[currentMonth][cardId] || [];
-  let idx = monthRows.findIndex(r =>
-    r.isFixed &&
+  if (oldItem.fixedId) {
+    const byId = monthRows.findIndex(r => r && r.fixedId === oldItem.fixedId);
+    if (byId >= 0) return byId;
+  }
+  return monthRows.findIndex(r =>
+    r && r.isFixed &&
     (r.desc || '') === (oldItem.desc || '') &&
     parseNum(r.amt) === parseNum(oldItem.amt) &&
-    (r.cat || '') === (oldItem.cat || '')
+    (r.note || '') === (oldItem.note || '') &&
+    (cardId !== 'cash' || getCashRowBank(r) === getCashRowBank(oldItem))
   );
-  if (idx < 0) {
-    idx = monthRows.findIndex(r =>
-      r.isFixed &&
-      (r.desc || '') === (oldItem.desc || '') &&
-      parseNum(r.amt) === parseNum(oldItem.amt)
-    );
-  }
-  return idx;
 }
 
 function updateFixedExpenseItem(cardId, index, field, value) {
   const list = recurringTemplate[cardId];
   if (!list || !list[index]) return;
 
+  if (!list[index].fixedId) list[index].fixedId = generateFixedId();
   const oldSnapshot = { ...list[index] };
+
   if (field === 'amt') {
     list[index].amt = parseNum(value);
   } else {
@@ -1314,6 +1597,7 @@ function updateFixedExpenseItem(cardId, index, field, value) {
   const monthIdx = findMatchingFixedRowIndex(cardId, oldSnapshot);
   if (monthIdx >= 0) {
     const targetRow = monthlyData[currentMonth][cardId][monthIdx];
+    targetRow.fixedId = list[index].fixedId;
     if (field === 'amt') targetRow.amt = list[index].amt;
     else targetRow[field] = list[index][field];
   }
@@ -1330,6 +1614,7 @@ function changeFixedExpenseCard(oldCardId, index, newCardId) {
   if (!oldList || !oldList[index]) return;
 
   const [moved] = oldList.splice(index, 1);
+  if (!moved.fixedId) moved.fixedId = generateFixedId();
   const oldSnapshot = { ...moved };
 
   if (newCardId === 'cash') {
@@ -1376,21 +1661,12 @@ function deleteFixedExpenseItem(cardId, index) {
 }
 
 function applyAllFixedToCurrentMonth() {
-  let addedCount = 0;
-  CARDS.forEach(c => {
-    const monthList = monthlyData[currentMonth][c.id] || [];
-    (recurringTemplate[c.id] || []).forEach(f => {
-      const exists = monthList.some(r => r.isFixed && r.desc === f.desc && parseNum(r.amt) === parseNum(f.amt));
-      if (!exists) {
-        monthList.push({ ...f, isFixed: true, checked: true });
-        addedCount++;
-      }
-    });
-    monthlyData[currentMonth][c.id] = monthList;
-  });
+  ensureFixedIds();
+  const addedCount = syncMissingFixedToMonth(currentMonth);
 
   saveData();
   renderAll();
+  renderFixedExpenseList();
   if (addedCount > 0) {
     showToast(`✅ ${currentMonth}에 미반영 고정지출 ${addedCount}건을 일괄 반영했습니다.`, 'ok');
   } else {
@@ -1422,8 +1698,12 @@ async function captureElementToClipboard(element, filename, addTitleHeader = fal
         target.querySelectorAll('.card-column.card-disabled').forEach(col => col.remove());
         target.querySelectorAll('tr.row-unchecked').forEach(tr => tr.remove());
 
-        target.querySelectorAll('.del-btn, .btn-card-reset, .btn-card-add, .card-enable-chk, .row-enable-chk, .col-chk').forEach(el => {
+        target.querySelectorAll('.del-btn, .btn-card-reset, .btn-card-add, .card-enable-chk, .row-enable-chk, .col-chk, .col-order, .order-controls, .row-drag-handle, .row-move-btns, .row-move-btn').forEach(el => {
           el.remove();
+        });
+
+        target.querySelectorAll('.card-column').forEach(col => {
+          col.style.width = col.classList.contains('card-cash') ? '489px' : '414px';
         });
 
         target.querySelectorAll('.card-header').forEach(el => {
@@ -1459,6 +1739,9 @@ async function captureElementToClipboard(element, filename, addTitleHeader = fal
           if (inp.classList.contains('cell-amt')) {
             span.style.textAlign = 'right';
             span.style.fontWeight = '500';
+          } else if (inp.classList.contains('cell-date')) {
+            span.style.textAlign = 'center';
+            span.style.fontSize = '11.5px';
           }
           if (inp.style.fontWeight) span.style.fontWeight = inp.style.fontWeight;
           inp.parentNode.replaceChild(span, inp);
@@ -2172,6 +2455,27 @@ function isHyundaiDiscountRow(text) {
   return /ZERO\s*Ed3.*할인|청구\s*할인|%\s*할인/i.test(text || '');
 }
 
+function formatInstallmentNote(curr, total) {
+  const c = parseInt(curr, 10);
+  const t = parseInt(total, 10);
+  if (!c || !t || t < 2 || c < 1 || c > t) return '';
+  const remaining = Math.max(0, t - c);
+  return `(${c}/${remaining})`;
+}
+
+function parseInstallmentFromSlashText(raw) {
+  if (!raw) return '';
+  const compact = String(raw).replace(/\s+/g, '');
+  const m = compact.match(/^(\d{1,2})\/(\d{1,2})$/);
+  if (!m) return '';
+  const a = parseInt(m[1], 10);
+  const b = parseInt(m[2], 10);
+  if (b >= 2 && a >= 1 && a <= b) {
+    return formatInstallmentNote(a, b);
+  }
+  return '';
+}
+
 function parseByColumnCoordinates(rowBuckets, cardId) {
   if (!rowBuckets || rowBuckets.length === 0) return [];
 
@@ -2183,6 +2487,8 @@ function parseByColumnCoordinates(rowBuckets, cardId) {
   let discountCenterX = null;
   let principalCenterX = null;
   let feeCenterX = null;
+  let instMonthsCenterX = null;
+  let instSeqCenterX = null;
   let isWooriLayout = cardId === 'woori';
   let isHyundaiLayout = cardId === 'hyundai';
 
@@ -2194,6 +2500,11 @@ function parseByColumnCoordinates(rowBuckets, cardId) {
       const wpTok = b.tokens.find(t => /납부하실/.test(t.str));
       if (wpTok) wooriPayCenterX = wpTok.x + (wpTok.width || 30) / 2;
     }
+    const instMTok = b.tokens.find(t => /^(기간|할부|할부개월)$/.test(t.str.replace(/\s+/g, '')));
+    const instSTok = b.tokens.find(t => /^(회차|할부회차)$/.test(t.str.replace(/\s+/g, '')));
+    if (instMTok && instMonthsCenterX === null) instMonthsCenterX = instMTok.x + (instMTok.width || 20) / 2;
+    if (instSTok && instSeqCenterX === null) instSeqCenterX = instSTok.x + (instSTok.width || 20) / 2;
+
     if (!isWooriLayout && /이용\s*가맹점/.test(joined) && (/이용\s*금액/.test(joined) || /결제\s*금액/.test(joined))) {
       isHyundaiLayout = true;
       const mTok = b.tokens.find(t => /이용\s*가맹점|가맹점/.test(t.str));
@@ -2324,11 +2635,27 @@ function parseByColumnCoordinates(rowBuckets, cardId) {
 
     if (amt <= 0 || amt > 50000000) continue;
 
+    let installmentNote = '';
+    const slashTok = b.tokens.slice(1).find(t => /^\d{1,2}\/\d{1,2}$/.test(t.str.replace(/\s+/g, '')));
+    if (slashTok) {
+      installmentNote = parseInstallmentFromSlashText(slashTok.str);
+    }
+    if (!installmentNote && instMonthsCenterX !== null && instSeqCenterX !== null) {
+      const mVal = pickNearestNum(numTokens, instMonthsCenterX, 30);
+      const sVal = pickNearestNum(numTokens, instSeqCenterX, 30);
+      if (mVal >= 2 && sVal >= 1 && sVal <= mVal) {
+        installmentNote = formatInstallmentNote(sVal, mVal);
+      }
+    }
+
+    const ruled = applyMerchantRules(merchantName, '');
     results.push({
-      cat: guessCategory(merchantName),
+      date: normalizeTxDate(firstTok),
+      cat: ruled.cat,
       amt,
-      desc: merchantName.slice(0, 32),
-      note: '',
+      desc: ruled.desc,
+      rawDesc: ruled.rawDesc,
+      note: installmentNote,
       isFixed: false,
       _usedPayAmt: usedPayAmt
     });
@@ -2364,8 +2691,12 @@ function parseFromHtmlTableRows(tableGrids, cardId) {
 
     if (headerEndRow < 0) continue;
 
-    const colIdx = { date: -1, merchant: -1, usageAmt: -1, discountAmt: -1, payAmt: -1, wooriPayAmt: -1, principal: -1, fee: -1 };
+    const colIdx = {
+      date: -1, merchant: -1, usageAmt: -1, discountAmt: -1, payAmt: -1,
+      wooriPayAmt: -1, principal: -1, fee: -1, instMonths: -1, instSeq: -1
+    };
     colHeaders.forEach((h, idx) => {
+      const compactH = h.replace(/\s+/g, '');
       if (colIdx.date < 0 && /이용일|거래일|일자/.test(h)) colIdx.date = idx;
       if (colIdx.merchant < 0 && /이용\s*가맹점|가맹점|이용내역|이용처/.test(h)) colIdx.merchant = idx;
       if (colIdx.usageAmt < 0 && /이용\s*금액/.test(h)) colIdx.usageAmt = idx;
@@ -2374,6 +2705,8 @@ function parseFromHtmlTableRows(tableGrids, cardId) {
       if (colIdx.payAmt < 0 && /결제\s*금액|청구\s*금액/.test(h) && !/잔액|납부하실|당월\s*결제하실/.test(h)) colIdx.payAmt = idx;
       if (colIdx.principal < 0 && /원금/.test(h)) colIdx.principal = idx;
       if (colIdx.fee < 0 && /수수료/.test(h)) colIdx.fee = idx;
+      if (colIdx.instSeq < 0 && /할부회차|회차/.test(compactH)) colIdx.instSeq = idx;
+      if (colIdx.instMonths < 0 && /(?:기간|할부개월|^할부$|할부)/.test(compactH) && !/회차|소계|원금|수수료|가격/.test(compactH)) colIdx.instMonths = idx;
     });
 
     const isWooriTable = colIdx.wooriPayAmt >= 0 || (cardId === 'woori' && colHeaders.some(h => /납부하실\s*금액|당월\s*결제하실/.test(h)));
@@ -2389,21 +2722,25 @@ function parseFromHtmlTableRows(tableGrids, cardId) {
       if (/할부가격|할부원금\s*\+\s*수수료총금액/.test(joinedRow)) continue;
 
       let hasValidDate = false;
+      let txDate = '';
       let merchant = '';
 
       if (colIdx.date >= 0 && isTxDateString(row[colIdx.date])) {
         hasValidDate = true;
+        txDate = normalizeTxDate(row[colIdx.date]);
         merchant = normalizeKoreanText(row[colIdx.merchant >= 0 ? colIdx.merchant : colIdx.date + 1] || '');
       } else {
         const targetCell = normalizeKoreanText(row[colIdx.merchant >= 0 ? colIdx.merchant : 0] || '');
         const inlineMatch = targetCell.match(inlineDatePrefixRegex);
         if (inlineMatch) {
           hasValidDate = true;
+          txDate = normalizeTxDate(inlineMatch[1]);
           merchant = normalizeKoreanText(inlineMatch[2]);
         } else {
           for (let c = 0; c < Math.min(row.length, 2); c++) {
             if (isTxDateString(row[c])) {
               hasValidDate = true;
+              txDate = normalizeTxDate(row[c]);
               merchant = normalizeKoreanText(row[colIdx.merchant >= 0 ? colIdx.merchant : c + 1] || '');
               break;
             }
@@ -2467,11 +2804,30 @@ function parseFromHtmlTableRows(tableGrids, cardId) {
 
       if (amt <= 0 || amt > 50000000) continue;
 
+      let installmentNote = '';
+      if (colIdx.instSeq >= 0 && colIdx.instSeq < row.length) {
+        const seqCell = (row[colIdx.instSeq] || '').trim();
+        installmentNote = parseInstallmentFromSlashText(seqCell);
+        if (!installmentNote && colIdx.instMonths >= 0 && colIdx.instMonths < row.length && colIdx.instMonths !== colIdx.instSeq) {
+          const totalM = parseNum(row[colIdx.instMonths]);
+          const currS = parseNum(seqCell);
+          if (totalM >= 2 && currS >= 1 && currS <= totalM) {
+            installmentNote = formatInstallmentNote(currS, totalM);
+          }
+        }
+      }
+      if (!installmentNote && colIdx.instMonths >= 0 && colIdx.instMonths < row.length) {
+        installmentNote = parseInstallmentFromSlashText(row[colIdx.instMonths]);
+      }
+
+      const ruled = applyMerchantRules(merchant, '');
       results.push({
-        cat: guessCategory(merchant),
+        date: txDate,
+        cat: ruled.cat,
         amt,
-        desc: merchant.slice(0, 32),
-        note: '',
+        desc: ruled.desc,
+        rawDesc: ruled.rawDesc,
+        note: installmentNote,
         isFixed: false,
         _usedPayAmt: usedPayAmt
       });
@@ -2493,6 +2849,7 @@ function parseLinesFallback(lines, cardId) {
 
     const dm = line.match(dateTokenRegex);
     if (!dm) continue;
+    const txDate = normalizeTxDate(dm[1]);
 
     if (isHyundaiDiscountRow(line)) continue;
 
@@ -2532,11 +2889,26 @@ function parseLinesFallback(lines, cardId) {
     desc = normalizeKoreanText(desc);
 
     if (!desc || desc.length < 2 || /^(소계|합계)$/.test(desc)) continue;
+
+    let installmentNote = '';
+    const slashMatch = cleanedCards.match(/(?:^|\s|\|)(\d{1,2})\s*\/\s*(\d{1,2})(?=\s|\||$)/);
+    if (slashMatch) {
+      installmentNote = formatInstallmentNote(slashMatch[1], slashMatch[2]);
+    } else {
+      const krInstMatch = cleanedCards.match(/(\d{1,2})\s*개월\s*\(?(\d{1,2})\s*회/);
+      if (krInstMatch) {
+        installmentNote = formatInstallmentNote(krInstMatch[2], krInstMatch[1]);
+      }
+    }
+
+    const ruled = applyMerchantRules(desc, '');
     results.push({
-      cat: guessCategory(desc),
+      date: txDate,
+      cat: ruled.cat,
       amt,
-      desc: desc.slice(0, 32),
-      note: '',
+      desc: ruled.desc,
+      rawDesc: ruled.rawDesc,
+      note: installmentNote,
       isFixed: false
     });
   }
@@ -2564,7 +2936,9 @@ async function parseStatementWithAiStudio(firstPageLines, lines, cardId) {
     "   - '금액(amt)'은 반드시 [납부하실 금액] 열의 값을 넣으세요. 이용금액이나 결제 후 잔액을 넣지 말고, 납부하실 금액이 0원이거나 비어있는 행은 제외하세요.",
     "3) 롯데카드(lotte)의 경우: [이용내역]의 날짜를 제외한 가맹점명을 넣고, '이번달 내실금액'의 원금+수수료(이자)를 합산하며, 결제대금은 '이달 납입금액'을 추출하세요.",
     "4) 기업은행(ibk)의 경우: [가맹점(은행)명]과 '이번달 입금하실 금액'의 원금(KRW)+수수료를 합산하세요.",
-    "5) 출력 형식: {\"cardId\":\"hyundai|woori|lotte|ibk\",\"billAmount\":885924,\"items\":[{\"cat\":\"생활비\",\"amt\":9970,\"desc\":\"쿠팡(쿠페이)_쿠팡(쿠페이)\"}]}",
+    "5) 할부 내역 비고(note) 규칙 (매우 중요):",
+    "   - 일시불 거래는 반드시 note를 빈 문자열(\"\")로 두세요.",
+    "6) 출력 형식: {\"cardId\":\"hyundai|woori|lotte|ibk\",\"billAmount\":885924,\"items\":[{\"date\":\"10.18\",\"cat\":\"생활비\",\"amt\":46044,\"desc\":\"쿠팡(쿠페이)\",\"note\":\"(1/4)\"}]}",
     `대상 카드: ${cardId}`,
     "[첫 페이지 / 청구요약]",
     firstPageLines.slice(0, 60).join("\n"),
@@ -2580,13 +2954,18 @@ async function parseStatementWithAiStudio(firstPageLines, lines, cardId) {
 
   const items = Array.isArray(parsed.items)
     ? parsed.items
-        .map(it => ({
-          cat: it.cat || guessCategory(it.desc || ""),
-          amt: parseNum(it.amt) + parseNum(it.fee || 0),
-          desc: normalizeKoreanText(it.desc || "").slice(0, 32),
-          note: "",
-          isFixed: false
-        }))
+        .map(it => {
+          const ruled = applyMerchantRules(it.desc || "", it.cat || "");
+          return {
+            date: normalizeTxDate(it.date || ""),
+            cat: ruled.cat,
+            amt: parseNum(it.amt) + parseNum(it.fee || 0),
+            desc: ruled.desc,
+            rawDesc: ruled.rawDesc,
+            note: /^\(\d{1,2}\/\d{1,2}\)$/.test(String(it.note || "").trim()) ? String(it.note).trim() : "",
+            isFixed: false
+          };
+        })
         .filter(it => it.desc && !/^(소계|합계)$/.test(it.desc) && !isHyundaiDiscountRow(it.desc) && it.amt >= 100)
     : [];
 
@@ -2653,6 +3032,7 @@ function findMatchingSubset(items, targetSum) {
 }
 
 function guessCategory(desc) {
+  if (/쿠팡이츠/i.test(desc)) return '식비';
   if (/주유|에너지|GS칼텍스|SK에너지|S-OIL|현대오일/.test(desc)) return '주유비';
   if (/도로공사|하이패스/.test(desc)) return '하이패스';
   if (/통신|SKT|KT|LGU|핸드폰|인터넷/.test(desc)) return '통신/인터넷';
@@ -2725,7 +3105,7 @@ async function analyzeDocumentStep() {
 
     const sanitizeList = (list) => (list || [])
       .filter(item => item.desc && !isHyundaiDiscountRow(item.desc) && parseNum(item.amt) > 0)
-      .map(item => ({ ...item, note: '', checked: true }));
+      .map(item => ({ ...item, date: normalizeTxDate(item.date || ''), rawDesc: item.rawDesc || item.desc, note: item.note || '', checked: true }));
 
     parserResultsMap = {
       primary: sanitizeList(primaryItems),
@@ -2832,7 +3212,7 @@ function autoMatchStagedByBill() {
 }
 
 function addManualStagedItem() {
-  stagedItems.push({ cat: '생활비', amt: 0, desc: '', note: '', isFixed: false, checked: true });
+  stagedItems.push({ date: '', cat: '생활비', amt: 0, desc: '', rawDesc: '', note: '', isFixed: false, checked: true });
   document.getElementById('docCommitBtn').style.display = 'inline-block';
   refreshMatchPreview();
 }
@@ -2845,7 +3225,12 @@ function toggleStagedItem(idx, checked) {
 function updateStagedItem(idx, field, val) {
   if (!stagedItems[idx]) return;
   if (field === 'amt') stagedItems[idx].amt = parseNum(val);
-  else stagedItems[idx][field] = val.trim();
+  else if (field === 'date') stagedItems[idx].date = normalizeTxDate(val);
+  else {
+    stagedItems[idx][field] = val.trim();
+    if (field === 'cat') stagedItems[idx]._catEdited = true;
+    if (field === 'desc') stagedItems[idx]._descEdited = true;
+  }
   refreshMatchPreview();
 }
 
@@ -2892,9 +3277,11 @@ function renderStagedTable() {
       <thead>
         <tr>
           <th style="width:28px;">선택</th>
-          <th style="width:78px;">분류</th>
+          <th style="width:52px;">날짜</th>
+          <th style="width:74px;">분류</th>
           <th>지출내역 (가맹점명)</th>
-          <th style="width:88px;">금액</th>
+          <th style="width:82px;">금액</th>
+          <th style="width:74px;">비고(할부)</th>
           <th style="width:28px;">삭제</th>
         </tr>
       </thead>
@@ -2905,6 +3292,9 @@ function renderStagedTable() {
               <input type="checkbox" ${it.checked ? 'checked' : ''} onchange="toggleStagedItem(${idx}, this.checked)">
             </td>
             <td>
+              <input type="text" style="text-align:center;" value="${escapeHtmlAttr(it.date || '')}" placeholder="MM.DD" onchange="updateStagedItem(${idx}, 'date', this.value)">
+            </td>
+            <td>
               <input type="text" list="catOptions" value="${escapeHtmlAttr(it.cat || '')}" onchange="updateStagedItem(${idx}, 'cat', this.value)">
             </td>
             <td>
@@ -2912,6 +3302,9 @@ function renderStagedTable() {
             </td>
             <td>
               <input type="text" style="text-align:right;font-variant-numeric:tabular-nums;" value="${formatNum(it.amt)}" onchange="updateStagedItem(${idx}, 'amt', this.value)">
+            </td>
+            <td>
+              <input type="text" style="text-align:center;" value="${escapeHtmlAttr(it.note || '')}" placeholder="일시불 공백" onchange="updateStagedItem(${idx}, 'note', this.value)">
             </td>
             <td style="text-align:center;">
               <button type="button" class="del-btn" onclick="deleteStagedItem(${idx})">×</button>
@@ -2931,11 +3324,23 @@ function commitMatchedItems() {
     return;
   }
 
+  selected.forEach(item => {
+    const raw = item.rawDesc || item.desc || '';
+    if (item._descEdited && raw && item.desc && raw !== item.desc) {
+      learnNameRule(raw, item.desc);
+    }
+    if (item._catEdited && item.cat) {
+      learnCategoryRule(raw, item.desc, item.cat);
+    }
+  });
+
   const cleanItems = selected.map(item => ({
+    date: normalizeTxDate(item.date || ''),
     cat: item.cat || '생활비',
     amt: parseNum(item.amt),
     desc: item.desc || '',
-    note: '',
+    rawDesc: item.rawDesc || item.desc || '',
+    note: item.note || '',
     isFixed: false,
     checked: true
   }));
@@ -2954,6 +3359,7 @@ function addEmptyRowPrompt() {
   const target = map[cardId];
   if (!target) return;
   monthlyData[currentMonth][target].push({
+    date: '',
     cat: target === 'cash' ? '현금' : '생활비',
     ...(target === 'cash' ? { bank: '기업은행' } : {}),
     amt: 0,
@@ -2974,9 +3380,9 @@ function exportToExcel() {
   const headerRow = [];
   enabledCards.forEach(c => {
     if (c.id === 'cash') {
-      headerRow.push(c.title, '은행', '금액', '지출내역', '비고', '');
+      headerRow.push(c.title, '분류', '은행', '금액', '지출내역', '비고', '');
     } else {
-      headerRow.push(c.title, '금액', '지출내역', '비고', '');
+      headerRow.push(c.title, '분류', '금액', '지출내역', '비고', '');
     }
   });
   wsData.push(headerRow);
@@ -2992,11 +3398,11 @@ function exportToExcel() {
     enabledCards.forEach(c => {
       const item = filteredByCard[c.id][i];
       if (c.id === 'cash') {
-        if (item) row.push(item.cat, getCashRowBank(item), parseNum(item.amt), item.desc, item.note, '');
-        else row.push('', '', '', '', '', '');
+        if (item) row.push(item.date || '', item.cat, getCashRowBank(item), parseNum(item.amt), item.desc, item.note, '');
+        else row.push('', '', '', '', '', '', '');
       } else {
-        if (item) row.push(item.cat, parseNum(item.amt), item.desc, item.note, '');
-        else row.push('', '', '', '', '');
+        if (item) row.push(item.date || '', item.cat, parseNum(item.amt), item.desc, item.note, '');
+        else row.push('', '', '', '', '', '');
       }
     });
     wsData.push(row);
@@ -3005,9 +3411,9 @@ function exportToExcel() {
   const totalRow = [];
   enabledCards.forEach(c => {
     if (c.id === 'cash') {
-      totalRow.push('합계', '', getCardTotal(c.id), '', '', '');
+      totalRow.push('합계', '', '', getCardTotal(c.id), '', '', '');
     } else {
-      totalRow.push('합계', getCardTotal(c.id), '', '', '');
+      totalRow.push('합계', '', getCardTotal(c.id), '', '', '');
     }
   });
   wsData.push([], totalRow);
