@@ -85,6 +85,16 @@
     border: 1px solid #e57373; border-radius: 3px; white-space: nowrap; flex-shrink: 0;
   }
   .btn-card-reset:hover { background: #ffebee; }
+
+  .sheet-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  .sheet-table th, .sheet-table td {
+    border: 1px solid var(--border-light); padding: 2px 4px; height: 24px;
+    vertical-align: middle; overflow: hidden;
+  }
+  .sheet-table th {
+    background: #ededed; font-weight: bold; text-align: center;
+    border-bottom: 1px solid #999; font-size: 11.5px;
+  }
   .col-chk { width: 24px; text-align: center; padding: 2px !important; }
   .col-cat { width: 76px; }
   .col-bank { width: 76px; }
@@ -292,8 +302,8 @@
           <table class="summary-table">
             <tbody>
               <tr>
-                <th>전월 카드 사용액</th>
-                <td><input type="text" id="prevMonthCardTotal" class="cell-input cell-amt" style="font-weight:bold; font-size:13px;" value="4,192,697" onchange="updateSummary()"></td>
+                <th id="prevMonthCardLabel">전월 카드 사용액</th>
+                <td><input type="text" id="prevMonthCardTotal" class="cell-input cell-amt" style="font-weight:bold; font-size:13px;" value="4,192,697" onchange="onManualPrevChange()"></td>
               </tr>
               <tr>
                 <th>당월 카드 사용액</th>
@@ -313,7 +323,7 @@
               <tr>
                 <th>항목 (내역 키워드 자동집계)</th>
                 <th>당월</th>
-                <th>전월 (직접입력)</th>
+                <th id="prevCoupangHeader">전월 (직접입력)</th>
                 <th>차액</th>
               </tr>
             </thead>
@@ -321,13 +331,13 @@
               <tr>
                 <td>쿠팡이츠</td>
                 <td id="currCoupangEats">0</td>
-                <td><input type="text" id="prevCoupangEats" class="cell-input cell-amt" value="269,730" onchange="updateSummary()"></td>
+                <td><input type="text" id="prevCoupangEats" class="cell-input cell-amt" value="269,730" onchange="onManualPrevChange()"></td>
                 <td id="diffCoupangEats">0</td>
               </tr>
               <tr>
                 <td>쿠팡</td>
                 <td id="currCoupang">0</td>
-                <td><input type="text" id="prevCoupang" class="cell-input cell-amt" value="445,670" onchange="updateSummary()"></td>
+                <td><input type="text" id="prevCoupang" class="cell-input cell-amt" value="445,670" onchange="onManualPrevChange()"></td>
                 <td id="diffCoupang">0</td>
               </tr>
               <tr style="background:#f2f2f2; font-weight:bold;">
@@ -438,6 +448,9 @@
   <!-- 알림 토스트 -->
   <div id="toastBanner" class="toast-banner"></div>
 
+  <!-- 분류 자동완성 목록 -->
+  <datalist id="catOptions"></datalist>
+
 <script>
 const AI_STUDIO_API_KEY = "AQ.Ab8RN6ISHiAqycnq-LVxclljI3kCHQz_XpB64DvRJFitOwoanA";
 const FIXED_PDF_PASSWORD = "860628";
@@ -522,7 +535,8 @@ const SAMPLE_DATA_2026_10 = {
 let currentMonth = '2026-10';
 let monthlyData = {};
 let recurringTemplate = {};
-let cardEnabled = {};
+let cardEnabledByMonth = {};
+let manualPrevData = {};
 let droppedFileRef = null;
 let stagedItems = [];
 let stagedCardId = null;
@@ -543,17 +557,23 @@ function showToast(msg, type = 'ok') {
 function init() {
   const savedMonthly = localStorage.getItem('expense_monthly_v6');
   const savedRecurring = localStorage.getItem('expense_recurring_v6');
-  const savedCardEnabled = localStorage.getItem('expense_card_enabled_v6');
+  const savedCardEnabledByMonth = localStorage.getItem('expense_card_enabled_by_month_v6');
+  const legacyCardEnabled = localStorage.getItem('expense_card_enabled_v6');
+  const savedManualPrev = localStorage.getItem('expense_manual_prev_v6');
 
   monthlyData = savedMonthly ? JSON.parse(savedMonthly) : {};
-  cardEnabled = savedCardEnabled ? JSON.parse(savedCardEnabled) : {};
-  CARDS.forEach(c => {
-    if (typeof cardEnabled[c.id] !== 'boolean') cardEnabled[c.id] = true;
-  });
+  cardEnabledByMonth = savedCardEnabledByMonth ? JSON.parse(savedCardEnabledByMonth) : {};
+  manualPrevData = savedManualPrev ? JSON.parse(savedManualPrev) : {};
 
   if (!monthlyData['2026-10']) {
     monthlyData['2026-10'] = JSON.parse(JSON.stringify(SAMPLE_DATA_2026_10));
   }
+
+  // 기존 단일 카드 활성화 설정이 있다면 현재 월로 마이그레이션
+  if (!cardEnabledByMonth[currentMonth] && legacyCardEnabled) {
+    cardEnabledByMonth[currentMonth] = JSON.parse(legacyCardEnabled);
+  }
+  ensureMonthCardEnabled(currentMonth);
 
   if (savedRecurring) {
     recurringTemplate = JSON.parse(savedRecurring);
@@ -576,18 +596,40 @@ function init() {
   setupDragAndDrop();
 }
 
+function ensureMonthCardEnabled(monthKey) {
+  if (!cardEnabledByMonth[monthKey]) {
+    cardEnabledByMonth[monthKey] = {};
+  }
+  CARDS.forEach(c => {
+    if (typeof cardEnabledByMonth[monthKey][c.id] !== 'boolean') {
+      cardEnabledByMonth[monthKey][c.id] = true;
+    }
+  });
+}
+
+function getPrevMonthKey(monthStr) {
+  const [y, m] = String(monthStr).split('-').map(Number);
+  if (!y || !m) return '';
+  const prevDate = new Date(y, m - 2, 1);
+  const py = prevDate.getFullYear();
+  const pm = String(prevDate.getMonth() + 1).padStart(2, '0');
+  return `${py}-${pm}`;
+}
+
 function switchMonth(newMonth) {
   if (!newMonth) return;
   currentMonth = newMonth;
   const [y, m] = newMonth.split('-');
   document.getElementById('titleBadge').textContent = `${y}년도 ${parseInt(m, 10)}월 지출 내역`;
+  ensureMonthCardEnabled(currentMonth);
 
   if (!monthlyData[currentMonth]) {
     monthlyData[currentMonth] = {};
     CARDS.forEach(c => {
       monthlyData[currentMonth][c.id] = (recurringTemplate[c.id] || []).map(f => ({
         ...f,
-        isFixed: true
+        isFixed: true,
+        checked: true
       }));
     });
   } else {
@@ -596,7 +638,7 @@ function switchMonth(newMonth) {
       (recurringTemplate[c.id] || []).forEach(f => {
         const exists = list.some(r => r.isFixed && r.desc === f.desc && parseNum(r.amt) === parseNum(f.amt));
         if (!exists) {
-          list.push({ ...f, isFixed: true });
+          list.push({ ...f, isFixed: true, checked: true });
         }
       });
       monthlyData[currentMonth][c.id] = list;
@@ -610,15 +652,23 @@ function switchMonth(newMonth) {
 function saveData() {
   localStorage.setItem('expense_monthly_v6', JSON.stringify(monthlyData));
   localStorage.setItem('expense_recurring_v6', JSON.stringify(recurringTemplate));
-  localStorage.setItem('expense_card_enabled_v6', JSON.stringify(cardEnabled));
+  localStorage.setItem('expense_card_enabled_by_month_v6', JSON.stringify(cardEnabledByMonth));
+  localStorage.setItem('expense_manual_prev_v6', JSON.stringify(manualPrevData));
+}
+
+function isCardEnabledForMonth(monthKey, cardId) {
+  const map = cardEnabledByMonth[monthKey];
+  if (!map || typeof map[cardId] !== 'boolean') return true;
+  return map[cardId] !== false;
 }
 
 function isCardEnabled(cardId) {
-  return cardEnabled[cardId] !== false;
+  return isCardEnabledForMonth(currentMonth, cardId);
 }
 
 function toggleCardEnabled(cardId, checked) {
-  cardEnabled[cardId] = checked;
+  ensureMonthCardEnabled(currentMonth);
+  cardEnabledByMonth[currentMonth][cardId] = checked;
   saveData();
   renderAll();
 }
@@ -682,14 +732,43 @@ function getRowClass(cat, isFixed) {
   return '';
 }
 
-function getCardTotal(cardId) {
-  if (!isCardEnabled(cardId)) return 0;
-  return (monthlyData[currentMonth][cardId] || [])
-    .filter(r => r.checked !== false)
+function getCardTotalForMonth(monthKey, cardId) {
+  if (!monthlyData[monthKey]) return 0;
+  if (!isCardEnabledForMonth(monthKey, cardId)) return 0;
+  return (monthlyData[monthKey][cardId] || [])
+    .filter(r => r && r.checked !== false)
     .reduce((sum, r) => sum + parseNum(r.amt), 0);
 }
 
+function getCardTotal(cardId) {
+  return getCardTotalForMonth(currentMonth, cardId);
+}
+
+function getMonthCardSum(monthKey) {
+  return ['hyundai', 'woori', 'lotte', 'ibk'].reduce((sum, id) => sum + getCardTotalForMonth(monthKey, id), 0);
+}
+
+function getMonthCoupangStats(monthKey) {
+  const m = monthlyData[monthKey];
+  if (!m) return { eats: 0, coup: 0 };
+  const activeRows = ['hyundai', 'woori', 'lotte', 'ibk']
+    .filter(id => isCardEnabledForMonth(monthKey, id))
+    .flatMap(id => (m[id] || []).filter(r => r && r.checked !== false));
+  const eats = activeRows
+    .filter(r => (r.desc || '').includes('쿠팡이츠'))
+    .reduce((a, r) => a + parseNum(r.amt), 0);
+  const coup = activeRows
+    .filter(r => (r.desc || '').includes('쿠팡') && !(r.desc || '').includes('쿠팡이츠') && !(r.desc || '').includes('구독'))
+    .reduce((a, r) => a + parseNum(r.amt), 0);
+  return { eats, coup };
+}
+
 function renderAll() {
+  const catOptionsEl = document.getElementById('catOptions');
+  if (catOptionsEl && catOptionsEl.children.length === 0) {
+    catOptionsEl.innerHTML = CATEGORIES.map(c => `<option value="${c}"></option>`).join('');
+  }
+
   const container = document.getElementById('cardsContainer');
   container.innerHTML = '';
 
@@ -762,45 +841,56 @@ function renderAll() {
           </select>
         </td>` : ''}
         <td>
-          <input class="cell-input cell-amt" value="${item.amt !== '' ? formatNum(item.amt) : ''}" 
+          <input class="cell-input cell-amt" value="${hasData && item.amt !== '' ? formatNum(item.amt) : ''}"
             onchange="updateCell('${card.id}', ${i}, 'amt', this.value)">
         </td>
         <td>
           <input class="cell-input" value="${item.desc || ''}" title="${item.desc || ''}"
             onchange="updateCell('${card.id}', ${i}, 'desc', this.value)">
         </td>
-        <td style="position:relative;">
-          <input class="cell-input" style="padding-right:16px;" value="${item.note || ''}" title="${item.note || ''}"
-            onchange="updateCell('${card.id}', ${i}, 'note', this.value)">
-          ${hasData ? `<button class="del-btn" style="position:absolute;right:2px;top:2px;" onclick="deleteRow('${card.id}', ${i})" title="행 삭제">×</button>` : ''}
+        <td>
+          <div style="display:flex;align-items:center;gap:2px;">
+            <input class="cell-input" value="${item.note || ''}" title="${item.note || ''}"
+              onchange="updateCell('${card.id}', ${i}, 'note', this.value)">
+            ${hasData ? `<button class="del-btn" onclick="deleteRow('${card.id}', ${i})" title="삭제">×</button>` : ''}
+          </div>
         </td>
       `;
       tbody.appendChild(tr);
     }
+
     col.appendChild(table);
 
-    const totalDiv = document.createElement('div');
-    totalDiv.className = 'card-total-box';
-    totalDiv.innerHTML = `
+    const totalBox = document.createElement('div');
+    totalBox.className = 'card-total-box';
+    totalBox.innerHTML = `
       <div class="grand-total-line">
         <div style="display:flex;align-items:center;gap:6px;">
           <span>합계</span>
-          <button class="btn-card-add" onclick="addRowToCard('${card.id}')" title="이 카드에 새 지출 행 추가">+ 행 추가</button>
+          <button type="button" class="btn-card-add" onclick="addRowToCard('${card.id}')">+ 행 추가</button>
         </div>
         <span>${isEnabled ? formatNum(cardTotal) : '0 (미적용)'}</span>
       </div>
     `;
-    col.appendChild(totalDiv);
+    col.appendChild(totalBox);
     container.appendChild(col);
   });
 
-  if (!document.getElementById('catOptions')) {
-    const dl = document.createElement('datalist');
-    dl.id = 'catOptions';
-    dl.innerHTML = CATEGORIES.map(c => `<option value="${c}">`).join('');
-    document.body.appendChild(dl);
-  }
+  updateSummary();
+}
 
+function onManualPrevChange() {
+  const prevMonthKey = getPrevMonthKey(currentMonth);
+  if (monthlyData[prevMonthKey]) {
+    updateSummary();
+    return;
+  }
+  manualPrevData[currentMonth] = {
+    cardTotal: parseNum(document.getElementById('prevMonthCardTotal').value),
+    coupangEats: parseNum(document.getElementById('prevCoupangEats').value),
+    coupang: parseNum(document.getElementById('prevCoupang').value)
+  };
+  saveData();
   updateSummary();
 }
 
@@ -923,7 +1013,8 @@ function addFixedExpensePrompt() {
     amt,
     desc: desc.trim(),
     note: '고정지출',
-    isFixed: true
+    isFixed: true,
+    checked: true
   };
   monthlyData[currentMonth][cardId].push(item);
   syncRecurringTemplateFromCard(cardId);
@@ -1098,7 +1189,7 @@ function updateSummary() {
   const ibkTotal = getCardTotal('ibk');
 
   const cashRows = isCardEnabled('cash')
-    ? (monthlyData[currentMonth]['cash'] || []).filter(r => r.checked !== false)
+    ? (monthlyData[currentMonth]['cash'] || []).filter(r => r && r.checked !== false)
     : [];
   const ibkCash   = cashRows.filter(r => getCashRowBank(r) === '기업은행').reduce((a, r) => a + parseNum(r.amt), 0);
   const wooriCash = cashRows.filter(r => getCashRowBank(r) === '우리은행').reduce((a, r) => a + parseNum(r.amt), 0);
@@ -1167,23 +1258,60 @@ function updateSummary() {
     </tr>
   `;
 
+  // 전월 데이터가 존재하면 전월 정산 요약의 당월 카드 사용액 및 쿠팡/쿠팡이츠 합계를 자동 연동
+  const prevMonthKey = getPrevMonthKey(currentMonth);
+  const hasPrevMonthData = Boolean(monthlyData[prevMonthKey]);
+
+  const prevCardInput = document.getElementById('prevMonthCardTotal');
+  const prevEatsInput = document.getElementById('prevCoupangEats');
+  const prevCoupInput = document.getElementById('prevCoupang');
+  const prevCardLabel = document.getElementById('prevMonthCardLabel');
+  const prevCoupangHeader = document.getElementById('prevCoupangHeader');
+
+  let prevCardSum = 0;
+  let prevEats = 0;
+  let prevCoup = 0;
+
+  if (hasPrevMonthData) {
+    prevCardSum = getMonthCardSum(prevMonthKey);
+    const prevCoupStats = getMonthCoupangStats(prevMonthKey);
+    prevEats = prevCoupStats.eats;
+    prevCoup = prevCoupStats.coup;
+
+    prevCardInput.value = formatNum(prevCardSum);
+    prevEatsInput.value = formatNum(prevEats);
+    prevCoupInput.value = formatNum(prevCoup);
+    prevCardInput.readOnly = true;
+    prevEatsInput.readOnly = true;
+    prevCoupInput.readOnly = true;
+    prevCardLabel.textContent = `전월 카드 사용액 (${prevMonthKey} 자동연동)`;
+    prevCoupangHeader.textContent = `전월 (${prevMonthKey} 자동)`;
+  } else {
+    const savedManual = manualPrevData[currentMonth];
+    prevCardSum = savedManual ? parseNum(savedManual.cardTotal) : 4192697;
+    prevEats = savedManual ? parseNum(savedManual.coupangEats) : 269730;
+    prevCoup = savedManual ? parseNum(savedManual.coupang) : 445670;
+
+    prevCardInput.value = formatNum(prevCardSum);
+    prevEatsInput.value = formatNum(prevEats);
+    prevCoupInput.value = formatNum(prevCoup);
+    prevCardInput.readOnly = false;
+    prevEatsInput.readOnly = false;
+    prevCoupInput.readOnly = false;
+    prevCardLabel.textContent = '전월 카드 사용액 (직접입력)';
+    prevCoupangHeader.textContent = '전월 (직접입력)';
+  }
+
   const currCardSum = hyundaiTotal + wooriCardTotal + lotteTotal + ibkTotal;
-  const prevCardSum = parseNum(document.getElementById('prevMonthCardTotal').value);
   const cardDiff = currCardSum - prevCardSum;
   document.getElementById('currMonthCardTotal').textContent = formatNum(currCardSum);
   const diffEl = document.getElementById('cardDiffTotal');
   diffEl.textContent = (cardDiff > 0 ? '+' : '') + formatNum(cardDiff);
   diffEl.className = cardDiff > 0 ? 'diff-plus' : 'diff-minus';
 
-  const m = monthlyData[currentMonth];
-  const allRows = ['hyundai', 'woori', 'lotte', 'ibk']
-    .filter(id => isCardEnabled(id))
-    .flatMap(id => (m[id] || []).filter(r => r.checked !== false));
-  const currEats = allRows.filter(r => (r.desc||'').includes('쿠팡이츠')).reduce((a, r) => a + parseNum(r.amt), 0);
-  const currCoup = allRows.filter(r => (r.desc||'').includes('쿠팡') && !(r.desc||'').includes('쿠팡이츠') && !(r.desc||'').includes('구독')).reduce((a, r) => a + parseNum(r.amt), 0);
-
-  const prevEats = parseNum(document.getElementById('prevCoupangEats').value);
-  const prevCoup = parseNum(document.getElementById('prevCoupang').value);
+  const currCoupStats = getMonthCoupangStats(currentMonth);
+  const currEats = currCoupStats.eats;
+  const currCoup = currCoupStats.coup;
 
   document.getElementById('currCoupangEats').textContent = '₩' + formatNum(currEats);
   document.getElementById('currCoupang').textContent = '₩' + formatNum(currCoup);
@@ -2443,7 +2571,8 @@ function commitMatchedItems() {
     amt: parseNum(item.amt),
     desc: item.desc || '',
     note: '',
-    isFixed: false
+    isFixed: false,
+    checked: true
   }));
   const sum = cleanItems.reduce((a, b) => a + b.amt, 0);
 
